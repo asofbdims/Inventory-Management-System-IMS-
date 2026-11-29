@@ -2857,7 +2857,7 @@ function renderStockPage(user, routeParams) {
             <div class="field"><label>Stock Register Page No.</label><input id="rm_page" placeholder="e.g. 12" value="${esc(entry ? entry.pageNo || '' : '')}"></div>
             <div class="field"><label>Quantity Received</label><input type="number" id="rm_qtyB" min="0" value="${entry ? Number(entry.qtyB) : 0}"></div>
             <div class="field"><label>Quantity as per Stock Register (A)</label><input type="number" id="rm_qtyA" min="0" value="${entry ? Number(entry.qtyA) : 0}"${isReadOnly() ? ' readonly' : ''}></div>
-            <div class="field"><label>Remarks</label><input id="rm_remarks" placeholder="Any remarks" value="${esc(entry ? entry.remarks || '' : '')}"></div>
+            <div class="field"><label>Remarks (Optional)</label><input id="rm_remarks" placeholder="Any remarks" value="${esc(entry ? entry.remarks || '' : '')}"></div>
           </div>
         </div>
         <div class="m-actions" style="margin-top:10px;padding-top:10px">
