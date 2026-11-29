@@ -719,6 +719,16 @@ function esc(s) {
   }[c]));
 }
 
+const UNIT_OPTIONS = ['mtr', 'nos', 'SET', 'Roll', 'KG', 'SQM', 'SQF', 'ft', 'inch', 'TL', 'ton', 'ALL'];
+function unitSelectHtml(value, id, attrs) {
+  const current = String(value == null ? '' : value).trim();
+  const known = UNIT_OPTIONS.some((u) => u.toLowerCase() === current.toLowerCase());
+  const options = ['<option value="">Select unit</option>']
+    .concat(UNIT_OPTIONS.map((u) => `<option value="${esc(u)}"${u.toLowerCase() === current.toLowerCase() ? ' selected' : ''}>${esc(u)}</option>`));
+  if (current && !known) options.push(`<option value="${esc(current)}" selected>${esc(current)}</option>`);
+  return `<select id="${esc(id)}"${attrs || ''}>${options.join('')}</select>`;
+}
+
 function toast(msg, isError) {
   const host = document.getElementById('toastHost');
   const el = document.createElement('div');
@@ -1864,33 +1874,49 @@ function renderDashboardPage(user, routeParams) {
   const content = document.getElementById('content');
   let centers = [];
   let allForms = [];
-  let dashFilter = 'all';
-  let kpi = null;
+  let stockData = { items: [], stock: {}, unit: {} };
+  let selectedCentreId = routeParams && routeParams.get('c') ? String(routeParams.get('c')) : null;
+  let centreQuery = '';
+  let dashSort = { key: null, dir: 'asc' };
 
-  function badge(status) {
-    if (status === 'approved') return '<span class="badge green">Approved</span>';
-    if (status === 'rejected') return '<span class="badge red">Rejected</span>';
-    return '<span class="badge amber">Pending</span>';
-  }
-
-  function documentLink(form) {
-    return form.document
-      ? `<a class="file-link" href="${storageFileUrl(form.document)}" target="_blank">${esc(form.documentName || 'View File')}</a>`
-      : '-';
-  }
+  function visibleCenterRows() { return visibleCentres(centers); }
 
   function scopedIds() {
-    if (isAdmin() || isViewer()) return new Set(centers.map((c) => String(c.id)));
+    if (isAdmin() || isViewer()) return new Set(visibleCenterRows().map((c) => String(c.id)));
+    const rows = visibleCenterRows();
     const byP = {};
-    centers.forEach((c) => { (byP[c.parentId || ''] = byP[c.parentId || ''] || []).push(c); });
-    const me = centers.find((c) => String(c.id) === String(user.id));
+    rows.forEach((c) => { (byP[String(c.parentId || '')] = byP[String(c.parentId || '')] || []).push(c); });
+    const me = rows.find((c) => String(c.id) === String(user.id));
     const out = [];
-    const w = (n) => { out.push(n); (byP[n.id] || []).forEach(w); };
-    if (me) w(me);
-    return new Set(out.map((c) => String(c.id)));
+    const walk = (n) => { out.push(String(n.id)); (byP[String(n.id)] || []).forEach(walk); };
+    if (me) walk(me);
+    return new Set(out);
   }
 
-  let dashSort = { key: null, dir: 'asc' };
+  function descendantIds(rootId) {
+    const rows = visibleCenterRows();
+    const byP = {};
+    rows.forEach((c) => { (byP[String(c.parentId || '')] = byP[String(c.parentId || '')] || []).push(c); });
+    const out = [];
+    const walk = (n) => { out.push(String(n.id)); (byP[String(n.id)] || []).forEach(walk); };
+    const root = rows.find((c) => String(c.id) === String(rootId));
+    if (root) walk(root);
+    return out;
+  }
+
+  function stockRowsFor(rootId) {
+    const totals = {};
+    const units = {};
+    descendantIds(rootId).forEach((id) => {
+      Object.entries(stockData.stock[id] || {}).forEach(([item, qty]) => {
+        totals[item] = (totals[item] || 0) + (Number(qty) || 0);
+        if (!units[item]) units[item] = (stockData.unit[id] || {})[item] || '';
+      });
+    });
+    return Object.keys(totals).sort((a, b) => a.localeCompare(b)).map((item) => ({ item, qty: totals[item], unit: units[item] || '' }));
+  }
+
+  function badge() { return '<span class="badge amber">Pending</span>'; }
 
   function dashVal(f, k) {
     switch (k) {
@@ -1907,10 +1933,63 @@ function renderDashboardPage(user, routeParams) {
     }
   }
 
+  function renderCards() {
+    const host = document.getElementById('dashCentreCards');
+    if (!host) return;
+    const ids = scopedIds();
+    const q = centreQuery.trim().toLowerCase();
+    const rows = visibleCenterRows().filter((c) => ids.has(String(c.id)) && String(c.type || '').toUpperCase() === 'CENTRE' && c.name.toLowerCase().includes(q));
+    host.innerHTML = rows.map((c) => {
+      const childCount = Math.max(0, descendantIds(c.id).length - 1);
+      const itemCount = stockRowsFor(c.id).length;
+      return `<div class="card card-link card-compact t-centre${selectedCentreId === String(c.id) ? ' card-found' : ''}" data-centre="${c.id}" title="Click to show stock of ${esc(c.name)}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+          <div class="center-name">${esc(c.name)}</div><span class="badge navy">Centre</span>
+        </div>
+        <div class="mini-meta">${childCount} sub centre / point${childCount === 1 ? '' : 's'} - ${itemCount} stock item${itemCount === 1 ? '' : 's'}</div>
+      </div>`;
+    }).join('') || '<div class="empty">No centres found</div>';
+    host.querySelectorAll('[data-centre]').forEach((el) => el.addEventListener('click', () => {
+      selectedCentreId = String(el.dataset.centre);
+      render();
+    }));
+  }
+
+  function renderStockPanel() {
+    const host = document.getElementById('dashStockPanel');
+    if (!host) return;
+    if (!selectedCentreId) { host.innerHTML = ''; return; }
+    const c = centers.find((x) => String(x.id) === String(selectedCentreId));
+    if (!c) { selectedCentreId = null; host.innerHTML = ''; return; }
+    const totals = stockRowsFor(selectedCentreId);
+    const byCentre = descendantIds(selectedCentreId).map((id) => {
+      const row = centers.find((x) => String(x.id) === String(id));
+      const items = Object.entries(stockData.stock[id] || {}).sort((a, b) => a[0].localeCompare(b[0])).map(([item, qty]) => ({ item, qty: Number(qty) || 0, unit: (stockData.unit[id] || {})[item] || '' }));
+      return { name: row ? row.name : id, items };
+    }).filter((x) => x.items.length);
+    host.innerHTML = `
+      <div class="card" style="margin-bottom:18px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px">
+          <h3>${esc(c.name)} - Stock Overview</h3>
+          <button class="btn sm" id="dashClearStock">Close stock view</button>
+        </div>
+        <div class="modal-sec-title">Combined stock (centre + sub centres / points)</div>
+        <div class="table-wrap" style="margin-bottom:16px">
+          <table class="dt"><thead><tr><th>Item</th><th class="num">Qty</th><th>Unit</th></tr></thead>
+          <tbody>${totals.length ? totals.map((r) => `<tr><td>${esc(r.item)}</td><td class="num">${r.qty}</td><td>${esc(r.unit || '-')}</td></tr>`).join('') : '<tr><td colspan="3" class="empty">No stock found</td></tr>'}</tbody></table>
+        </div>
+        <div class="modal-sec-title">Centre-wise stock</div>
+        <div class="table-wrap">
+          <table class="dt"><thead><tr><th>Centre</th><th>Item</th><th class="num">Qty</th><th>Unit</th></tr></thead>
+          <tbody>${byCentre.length ? byCentre.map((x) => x.items.map((r) => `<tr><td>${esc(x.name)}</td><td>${esc(r.item)}</td><td class="num">${r.qty}</td><td>${esc(r.unit || '-')}</td></tr>`).join('')).join('') : '<tr><td colspan="4" class="empty">No stock found</td></tr>'}</tbody></table>
+        </div>
+      </div>`;
+    host.querySelector('#dashClearStock').addEventListener('click', () => { selectedCentreId = null; render(); });
+  }
+
   function renderFormList() {
     const ids = scopedIds();
-    let forms = allForms.filter((f) => ids.has(String(f.centreId)));
-    if (dashFilter !== 'all') forms = forms.filter((f) => f.status === dashFilter);
+    let forms = allForms.filter((f) => ids.has(String(f.centreId)) && String(f.status || '') === 'pending');
     if (dashSort.key) {
       const dir = dashSort.dir === 'asc' ? 1 : -1;
       forms = forms.slice().sort((a, b) => {
@@ -1920,23 +1999,21 @@ function renderDashboardPage(user, routeParams) {
         return 0;
       });
     }
-    const cnt = document.getElementById('dashCount');
-    if (cnt) cnt.textContent = `${forms.length} form${forms.length === 1 ? '' : 's'}`;
     const table = document.getElementById('dashTable');
+    if (!forms.length) { table.innerHTML = ''; return; }
     const dcols = [
       ['date', 'Date'], ['form', 'Form'], ['centre', 'Centre'], ['sewadar', 'Sewadar'], ['badge', 'Badge No.'],
-      ['approval', 'Approval No.'], ['destination', 'Destination'], ['amount', 'Amount'], ['file', 'File'], ['status', 'Status']
+      ['approval', 'Approval No.'], ['destination', 'Destination'], ['amount', 'Amount'], ['status', 'Status']
     ];
     const head = dcols.map(([k, label]) => {
-      if (k === 'file') return '<th><span class="th-label">' + label + '</span></th>';
       const active = dashSort.key === k;
       const ic = active ? (dashSort.dir === 'asc' ? '&#9650;' : '&#9660;') : '&#8645;';
       return '<th><span class="th-label" data-sort="' + k + '">' + label + '<span class="sort-ic' + (active ? ' active' : '') + '">' + ic + '</span></span></th>';
-    }).join('') + '<th class="col-sticky"><span class="th-label">Action</span></th>';
+    }).join('');
     table.innerHTML = `
       <table class="dt">
         <thead><tr>${head}</tr></thead>
-        <tbody>${forms.length ? forms.map((f) => `
+        <tbody>${forms.map((f) => `
           <tr title="Click to open the full form" data-form-id="${esc(f.id)}">
             <td>${esc((f.submittedAt || '').slice(0, 10))}</td>
             <td><b>${esc(f.formType)}</b><br><small>${esc(f.formTitle || '')}</small></td>
@@ -1946,12 +2023,9 @@ function renderDashboardPage(user, routeParams) {
             <td>${esc((f.details && f.details.approvalNo) || '-')}</td>
             <td>${esc(f.destinationCentreName || '-')}</td>
             <td>${esc(f.amount || '-')}</td>
-            <td>${documentLink(f)}</td>
-            <td>${badge(f.status)}</td>
-            <td class="col-sticky">${isAdmin() && f.status === 'pending' ? `<button class="btn green sm" data-form-action="approve" data-id="${esc(f.id)}">Approve</button> <button class="btn red sm" data-form-action="reject" data-id="${esc(f.id)}">Reject</button>` : '-'}</td>
-          </tr>`).join('') : '<tr><td colspan="11" class="empty">No SCI forms found</td></tr>'}</tbody>
-      </table>
-      <div style="padding:10px 14px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px"><b>${forms.length}</b> forms shown</div>`;
+            <td>${badge()}</td>
+          </tr>`).join('')}</tbody>
+      </table>`;
     table.querySelectorAll('[data-sort]').forEach((el) => el.addEventListener('click', () => {
       const k = el.dataset.sort;
       if (dashSort.key === k) dashSort.dir = dashSort.dir === 'asc' ? 'desc' : 'asc';
@@ -1959,20 +2033,12 @@ function renderDashboardPage(user, routeParams) {
       renderFormList();
     }));
     table.onclick = (e) => {
-      if (e.target.closest('[data-form-action], a, button')) return;
+      if (e.target.closest('a, button')) return;
       const tr = e.target.closest('tr[data-form-id]');
       if (!tr) return;
       const form = allForms.find((f) => String(f.id) === String(tr.dataset.formId));
       if (form) openSCIFormDetail(form, renderFormList);
     };
-    table.querySelectorAll('[data-form-action]').forEach((b) => b.addEventListener('click', async () => {
-      b.disabled = true;
-      try {
-        await updateFormStatus(b.dataset.id, b.dataset.formAction);
-        toast(b.dataset.formAction === 'approve' ? 'SCI form approved' : 'SCI form rejected');
-        renderFormList();
-      } catch (err) { b.disabled = false; toast(err.message, true); }
-    }));
   }
 
   function render() {
@@ -1981,39 +2047,28 @@ function renderDashboardPage(user, routeParams) {
       <div class="logo-banner">
         <div>
           <h2>${esc(title)}</h2>
-          <p>Recent SCI forms: pending, approved, or all submissions.</p>
+          <p>Centre stock overview and pending SCI approvals.</p>
         </div>
       </div>
-      ${kpi ? `
-      <div class="kpi-grid">
-        <div class="kpi${dashFilter === 'pending' ? ' active' : ''}" data-dash-filter="pending"><p class="kpi-label">Pending Approval</p><p class="kpi-value">${kpi.pending}</p></div>
-        <div class="kpi${dashFilter === 'approved' ? ' active' : ''}" data-dash-filter="approved"><p class="kpi-label">Approved</p><p class="kpi-value">${kpi.approved}</p></div>
-        <div class="kpi${dashFilter === 'rejected' ? ' active' : ''}" data-dash-filter="rejected"><p class="kpi-label">Rejected</p><p class="kpi-value">${kpi.rejected}</p></div>
-      </div>` : ''}
       <div class="card" style="margin-bottom:18px">
-        <div class="dash-tabs">
-          ${['all', 'pending', 'approved', 'rejected'].map((k) => `<button class="dash-tab${dashFilter === k ? ' active' : ''}" data-dash-filter="${k}">${k.charAt(0).toUpperCase() + k.slice(1)}</button>`).join('')}
-          <span class="dash-tab-count" id="dashCount"></span>
-        </div>
+        <div class="center-search" style="margin-bottom:10px"><div class="cs-wrap"><input class="cs-input" id="dashCentreSearch" placeholder="Search centre" autocomplete="off" value="${esc(centreQuery)}"></div></div>
+        <div id="dashCentreCards" class="grid cols-4"></div>
       </div>
+      <div id="dashStockPanel"></div>
+      <div class="card" style="margin-bottom:12px"><h3>Pending Approvals</h3></div>
       <div class="table-wrap"><div id="dashTable"></div></div>
     `;
-    content.querySelectorAll('[data-dash-filter]').forEach((b) => b.addEventListener('click', () => {
-      dashFilter = b.dataset.dashFilter;
-      render();
-    }));
+    document.getElementById('dashCentreSearch').addEventListener('input', (e) => { centreQuery = e.target.value; renderCards(); });
+    renderCards();
+    renderStockPanel();
     renderFormList();
   }
 
   async function load() {
-    [centers, allForms] = await Promise.all([fetchCenters(), fetchSCIForms()]);
-    const sold = isAdmin() || isViewer() ? null : scopedIds();
-    const formsInScope = isAdmin() || isViewer() ? allForms : allForms.filter((f) => sold.has(String(f.centreId)));
-    kpi = {
-      pending: formsInScope.filter((f) => f.status === 'pending').length,
-      approved: formsInScope.filter((f) => f.status === 'approved').length,
-      rejected: formsInScope.filter((f) => f.status === 'rejected').length
-    };
+    const [centerRows, forms, stock] = await Promise.all([fetchCenters(), fetchSCIForms('status=pending'), fetchStock()]);
+    centers = centerRows;
+    allForms = forms;
+    stockData = stock;
     render();
   }
 
@@ -2406,6 +2461,7 @@ function renderStockPage(user, routeParams) {
   const COLS = [
     { key: 'sno',          label: 'S. No.',                            group: null,                 sortable: false, cls: 'sno', always: true },
     { key: 'item',         label: 'Particulars',                       group: null,                 sortable: true,  always: true },
+    { key: 'unit',         label: 'Unit',                              group: null,                 sortable: true },
     { key: 'qtyA',         label: 'Opening Balance',                   group: null,                 sortable: true,  align: 'right' },
     { key: 'approvalDate', label: 'Date Receipt',                      group: null,                 sortable: true },
     { key: 'verifiedAt',   label: 'Date of Opening Balance',           group: null,                 sortable: true },
@@ -2418,7 +2474,7 @@ function renderStockPage(user, routeParams) {
     { key: 'pageNo',       label: 'Stock Register Page No.',           group: 'Notes',              sortable: true }
   ]
     .concat([{ key: 'actions', label: 'Actions', group: null, sortable: false, cls: 'col-sticky', always: true }]);
-  const COLS_KEY = 'ims.cols.stock.v8';
+  const COLS_KEY = 'ims.cols.stock.v9';
   let hiddenCols = [];
   const savedCols = localStorage.getItem(COLS_KEY);
   if (savedCols !== null) {
@@ -2437,6 +2493,7 @@ function renderStockPage(user, routeParams) {
     switch (key) {
       case 'centre': return String(centerName(en.centreId)).toLowerCase();
       case 'item': return String(en.item || '').toLowerCase();
+      case 'unit': return String(en.unit || unitOf(en.centreId, en.item) || '').toLowerCase();
       case 'approvalNo': return String(en.approvalNo || '').toLowerCase();
       case 'approvalDate': return en.approvalDate ? String(en.approvalDate) : '';
       case 'verifiedAt': return en.verifiedAt ? String(en.verifiedAt) : '';
@@ -2495,7 +2552,7 @@ function renderStockPage(user, routeParams) {
     return '<tr class="grp-row">' + grp + '</tr><tr class="sub-row">' + sub + '</tr>';
   }
   function tbodyHtml(rows, pg) {
-    if (!rows.length) return '<tr><td class="empty" colspan="' + visibleCols().length + '">No verification entries yet - click "New Verification Entry" to log the first physical count.</td></tr>';
+    if (!rows.length) return '<tr><td class="empty" colspan="' + visibleCols().length + '">No verification entries yet - click "New Entry" to log the first physical count.</td></tr>';
     return rows.map((en, i) => renderRegRow(en, pg * pageSize + i + 1)).join('');
   }
 
@@ -2572,7 +2629,7 @@ function renderStockPage(user, routeParams) {
           <p>${isAdmin() ? 'Physical-stock verification ledger for every centre - log each verified count, spot any difference from the book figure, and adjust stock when needed.' : 'Verification ledger for your centre + allocated sub centres & points - log each verified count and spot differences from the book figure.'}</p>
         </div>
         <div class="sr-actions">
-          <button class="btn primary" id="btnNew" title="Enter a new physical verification entry">+ New Verification Entry</button>
+          <button class="btn primary" id="btnNew" title="Enter a new stock entry">+ New Entry</button>
         </div>
       </div>
       <div class="reg-toolbar">
@@ -2812,12 +2869,13 @@ function renderStockPage(user, routeParams) {
       sno: `<td class="sno">${sno}</td>`,
       centre: `<td class="centre stick-1"><b>${esc(centre)}</b></td>`,
       item: `<td>${esc(en.item)}</td>`,
+      unit: `<td>${unit || '-'}</td>`,
       approvalNo: `<td>${esc(en.approvalNo || '-')}</td>`,
       approvalDate: `<td>${fmtDate(en.approvalDate)}</td>`,
       verifiedAt: `<td>${fmtDate(en.verifiedAt)}</td>`,
       sciForm: `<td>${sciFormNo ? esc(sciFormNo) : '-'}</td>`,
-      qtyA: `<td class="num">${Number(en.qtyA)}${unit ? ' ' + unit : ''}</td>`,
-      qtyB: `<td class="num">${Number(en.qtyB)}${unit ? ' ' + unit : ''}</td>`,
+      qtyA: `<td class="num">${Number(en.qtyA)}</td>`,
+      qtyB: `<td class="num">${Number(en.qtyB)}</td>`,
       difference: `<td class="diff num ${diffCls(d)}">${diffTxt(d)}</td>`,
       reason: `<td class="wrap">${esc(en.reason || '-')}</td>`,
       remarks: `<td class="wrap">${esc(en.remarks || '-')}</td>`,
@@ -2845,8 +2903,8 @@ function renderStockPage(user, routeParams) {
       <div class="modal" style="width:min(760px,96vw);max-width:none;padding:16px 18px 14px;max-height:none;overflow:visible">
         <div class="modal-head" style="padding-bottom:8px">
           <div>
-            <h3>${entry ? 'Edit Verification Entry' : 'New Verification Entry'}</h3>
-            <p class="hint">${entry ? 'Update this row of the paper-style verification register.' : 'Enter verification details; Difference is calculated in the register.'}</p>
+            <h3>${entry ? 'Edit Stock Entry' : 'New Stock Entry'}</h3>
+            <p class="hint">${entry ? 'Update this row of the stock register.' : 'Enter stock details; Difference is calculated in the register.'}</p>
           </div>
           <button class="btn sm" id="rmCancel">Close</button>
         </div>
@@ -2861,7 +2919,7 @@ function renderStockPage(user, routeParams) {
               <select id="rm_item">${state.items.map((it) => `<option value="${esc(it)}"${entry && entry.item === it ? ' selected' : ''}>${esc(it)}</option>`).join('') || '<option value="">(no items yet)</option>'}</select>
             </div>
             <div class="field"><label>SCI Form No.</label><select id="rm_sciFormType"><option value=""${sciFormType ? '' : ' selected'}>None</option><option value="SCI15"${sciFormType === 'SCI15' ? ' selected' : ''}>SCI15</option><option value="SCI43"${sciFormType === 'SCI43' ? ' selected' : ''}>SCI43</option><option value="SCI34"${sciFormType === 'SCI34' ? ' selected' : ''}>SCI34</option><option value="SCI76"${sciFormType === 'SCI76' ? ' selected' : ''}>SCI76</option><option value="SCI53"${sciFormType === 'SCI53' ? ' selected' : ''}>SCI53</option><option value="SCI45"${sciFormType === 'SCI45' ? ' selected' : ''}>SCI45</option></select></div>
-            <div class="field"><label>Unit</label><input id="rm_unit" placeholder="e.g. NOS, KG, mtr" value="${esc(entry ? entry.unit || unitOf(entry.centreId, entry.item) : '')}"></div>
+            <div class="field"><label for="rm_unit">Unit</label>${unitSelectHtml(entry ? entry.unit || unitOf(entry.centreId, entry.item) : '', 'rm_unit')}</div>
             <div class="field"><label>Approval Number</label><input id="rm_appr" placeholder="e.g. ARD/2026/001" value="${esc(entry ? entry.approvalNo || '' : '')}"></div>
             <div class="field"><label>Approval Date</label><input type="date" id="rm_adate" value="${esc(entry && entry.approvalDate ? entry.approvalDate.slice(0, 10) : new Date().toISOString().slice(0, 10))}"></div>
             <div class="field"><label>Stock Register Page No.</label><input id="rm_page" placeholder="e.g. 12" value="${esc(entry ? entry.pageNo || '' : '')}"></div>
@@ -2933,7 +2991,7 @@ function renderStockPage(user, routeParams) {
             applied = true;
           } catch (err) { toast('Book figure update failed: ' + err.message, true); }
         }
-        toast(applied ? 'Entry saved and centre book figure updated to ' + qtyB : (entry ? 'Entry updated' : 'Verification entry added'));
+        toast(applied ? 'Entry saved and centre book figure updated to ' + qtyB : (entry ? 'Entry updated' : 'Stock entry added'));
         close();
         load();
       } catch (err) { n('rmSave').disabled = false; toast(err.message, true); }
@@ -2973,6 +3031,7 @@ function renderStockPage(user, routeParams) {
       const val = (en, key, i) => {
         if (key === 'sno') return i + 1;
         if (key === 'item') return en.item || '';
+        if (key === 'unit') return en.unit || unitOf(en.centreId, en.item) || '';
         if (key === 'qtyA') return Number(en.qtyA);
         if (key === 'approvalDate') return fmtDate(en.approvalDate);
         if (key === 'verifiedAt') return fmtDate(en.verifiedAt);
@@ -3553,7 +3612,7 @@ function renderMastersPage(user, focus) {
           <div class="modal-sec">
             <div class="modal-sec-title">AV Details</div>
             <div class="modal-grid">
-              <div class="field"><label for="imUnit">Unit</label><input id="imUnit" type="text" maxlength="40" placeholder="e.g. NOS, mtr, set" value="${esc(itemVal(record, 'unit'))}"></div>
+              <div class="field"><label for="imUnit">Unit</label>${unitSelectHtml(itemVal(record, 'unit'), 'imUnit')}</div>
               <div class="field"><label for="imConnectivity">Connectivity</label><input id="imConnectivity" type="text" maxlength="120" placeholder="e.g. HDMI, XLR, Bluetooth" value="${esc(itemVal(record, 'connectivity'))}"></div>
               <div class="field"><label for="imWire" style="text-transform:none"><input id="imWire" type="checkbox"${itemVal(record, 'isWireCable') ? ' checked' : ''} style="width:auto;height:auto;margin-right:6px"> Wire / Cable</label></div>
               <div class="field" id="imCableField" style="display:none"><label for="imCableLength">Cable Length</label><input id="imCableLength" type="text" maxlength="60" placeholder="e.g. 5 m" value="${esc(itemVal(record, 'cableLength'))}"></div>
