@@ -2050,13 +2050,13 @@ function renderDashboardPage(user, routeParams) {
           <p>Centre stock overview and pending SCI approvals.</p>
         </div>
       </div>
+      <div class="card" style="margin-bottom:12px"><h3>Pending Approvals</h3></div>
+      <div class="table-wrap" style="margin-bottom:18px"><div id="dashTable"></div></div>
       <div class="card" style="margin-bottom:18px">
         <div class="center-search" style="margin-bottom:10px"><div class="cs-wrap"><input class="cs-input" id="dashCentreSearch" placeholder="Search centre" autocomplete="off" value="${esc(centreQuery)}"></div></div>
         <div id="dashCentreCards" class="grid cols-4"></div>
       </div>
       <div id="dashStockPanel"></div>
-      <div class="card" style="margin-bottom:12px"><h3>Pending Approvals</h3></div>
-      <div class="table-wrap"><div id="dashTable"></div></div>
     `;
     document.getElementById('dashCentreSearch').addEventListener('input', (e) => { centreQuery = e.target.value; renderCards(); });
     renderCards();
