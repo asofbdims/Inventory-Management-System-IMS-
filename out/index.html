@@ -521,7 +521,7 @@ td.empty,tr td.empty{color:var(--muted);text-align:center;padding:26px;white-spa
 .ma-tbl tbody tr:hover td{background:var(--primary-tint)}
 .ma-tbl td:last-child,.ma-tbl th:last-child{text-align:right}
 .ma-tbl .doc-row-actions{justify-content:flex-end}
-#maPanel-item .ma-tbl{table-layout:auto;min-width:1900px}
+#maPanel-item .ma-tbl{table-layout:auto;min-width:2400px}
 #maPanel-item .ma-tbl th{white-space:nowrap}
 #maPanel-item .ma-tbl td{overflow:hidden}
 #maPanel-item .ma-tbl .doc-row-actions{flex-wrap:nowrap}
@@ -921,7 +921,7 @@ async function fetchItemsFull() {
   const pageSize = 1000;
   for (let offset = 0; ; offset += pageSize) {
     const { data, error } = await sb.from('items')
-      .select('id, name, code, standardName, description, category, subcategory, brand, classification, is_sensitive, createdAt')
+      .select('id, name, code, standardName, description, category, subcategory, brand, unit, isWireCable, cableLength, connectivity, classification, is_sensitive, createdAt')
       .order('name', { ascending: true })
       .range(offset, offset + pageSize - 1);
     if (error) throw new Error(error.message);
@@ -937,7 +937,8 @@ function itemFieldsPayload(fields) {
   if (fields.code !== undefined) payload.code = String(fields.code || '').trim();
   if (fields.classification !== undefined) payload.classification = String(fields.classification || '').trim();
   if (fields.is_sensitive !== undefined) payload.is_sensitive = !!fields.is_sensitive;
-  ['standardName', 'description', 'category', 'subcategory', 'brand'].forEach((k) => {
+  if (fields.isWireCable !== undefined) payload.isWireCable = !!fields.isWireCable;
+  ['standardName', 'description', 'category', 'subcategory', 'brand', 'unit', 'cableLength', 'connectivity'].forEach((k) => {
     if (fields[k] !== undefined) payload[k] = String(fields[k] || '').trim();
   });
   return payload;
@@ -3316,6 +3317,7 @@ function renderMastersPage(user, focus) {
   let itemPage = 0;
   let itemPageSize = 50;
   const itemScope = (focus || '').startsWith('item/') ? focus.slice(5) : '';
+  const avItemScope = itemScope === 'capital/av';
 
   function itemInScope(r) {
     if (!itemScope) return true;
@@ -3376,7 +3378,12 @@ function renderMastersPage(user, focus) {
   const ITEM_COLS = [
     { key: 'code', label: 'Code', sortable: true },
     { key: 'name', label: 'Item Name', sortable: true },
-    
+    ...(avItemScope ? [
+      { key: 'unit', label: 'Unit', sortable: true },
+      { key: 'isWireCable', label: 'Wire / Cable', sortable: true },
+      { key: 'cableLength', label: 'Cable Length', sortable: true },
+      { key: 'connectivity', label: 'Connectivity', sortable: true }
+    ] : []),
     { key: 'category', label: 'Category', sortable: true },
     { key: 'subcategory', label: 'Subcategory', sortable: true },
     { key: 'brand', label: 'Brand', sortable: true },
@@ -3389,9 +3396,14 @@ function renderMastersPage(user, focus) {
   }
 
   function itemRowHtml(r) {
+    const avCells = avItemScope ? `
+        <td><span class="item-plain">${esc(r.unit || '-')}</span></td>
+        <td><span class="item-plain">${r.isWireCable ? 'Yes' : 'No'}</span></td>
+        <td><span class="item-plain">${esc(r.cableLength || '-')}</span></td>
+        <td><span class="item-plain">${esc(r.connectivity || '-')}</span></td>` : '';
     return `<tr>
         <td><span class="item-code">${esc(r.code || 'ITM-###')}</span></td>
-        <td><span class="item-name">${esc(r.name)}</span></td>
+        <td><span class="item-name">${esc(r.name)}</span></td>${avCells}
         <td><span class="item-plain">${esc(r.category || '-')}</span></td>
         <td><span class="item-plain">${esc(r.subcategory || '-')}</span></td>
         <td><span class="item-plain">${esc(r.brand || '-')}</span></td>
@@ -3411,12 +3423,12 @@ function renderMastersPage(user, focus) {
     const cnt = q('maCount');
     if (cnt) cnt.textContent = items.length ? `${list.length} of ${items.length} items` : '';
     if (!items.length) {
-      itemList.innerHTML = '<tr><td colspan="8" class="empty">No items yet - click Add Item.</td></tr>';
+      itemList.innerHTML = `<tr><td colspan="${ITEM_COLS.length}" class="empty">No items yet - click Add Item.</td></tr>`;
       renderItemPagination(totalPages, 0);
       return;
     }
     if (!list.length) {
-      itemList.innerHTML = '<tr><td colspan="8" class="empty">No items match your search.</td></tr>';
+      itemList.innerHTML = `<tr><td colspan="${ITEM_COLS.length}" class="empty">No items match your search.</td></tr>`;
       renderItemPagination(totalPages, 0);
       return;
     }
@@ -3431,8 +3443,9 @@ function renderMastersPage(user, focus) {
         const s = v == null ? '' : String(v);
         return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
       };
-      const rows = filteredItems().map((r) => [r.code || 'ITM-###', r.name || '', r.category || '', r.subcategory || '', r.brand || '', r.createdAt ? String(r.createdAt).slice(0, 10) : '']);
-      const header = ['Code', 'Item Name', 'Category', 'Subcategory', 'Brand', 'Created Date'];
+      const avHeader = avItemScope ? ['Unit', 'Wire / Cable', 'Cable Length', 'Connectivity'] : [];
+      const rows = filteredItems().map((r) => [r.code || 'ITM-###', r.name || '', ...(avItemScope ? [r.unit || '', r.isWireCable ? 'Yes' : 'No', r.cableLength || '', r.connectivity || ''] : []), r.category || '', r.subcategory || '', r.brand || '', r.createdAt ? String(r.createdAt).slice(0, 10) : '']);
+      const header = ['Code', 'Item Name', ...avHeader, 'Category', 'Subcategory', 'Brand', 'Created Date'];
       const csv = [header.map(csvCell).join(',')].concat(rows.map((r) => r.map(csvCell).join(','))).join('\r\n');
       const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
       const url = URL.createObjectURL(blob);
@@ -3536,6 +3549,16 @@ function renderMastersPage(user, focus) {
               <div class="field"><label for="imBrand">Brand</label><input id="imBrand" type="text" maxlength="100" placeholder="e.g. Sony" value="${esc(itemVal(record, 'brand'))}"></div>
             </div>
           </div>
+          ${scope === 'capital/av' ? `
+          <div class="modal-sec">
+            <div class="modal-sec-title">AV Details</div>
+            <div class="modal-grid">
+              <div class="field"><label for="imUnit">Unit</label><input id="imUnit" type="text" maxlength="40" placeholder="e.g. NOS, mtr, set" value="${esc(itemVal(record, 'unit'))}"></div>
+              <div class="field"><label for="imConnectivity">Connectivity</label><input id="imConnectivity" type="text" maxlength="120" placeholder="e.g. HDMI, XLR, Bluetooth" value="${esc(itemVal(record, 'connectivity'))}"></div>
+              <div class="field"><label for="imWire" style="text-transform:none"><input id="imWire" type="checkbox"${itemVal(record, 'isWireCable') ? ' checked' : ''} style="width:auto;height:auto;margin-right:6px"> Wire / Cable</label></div>
+              <div class="field" id="imCableField" style="display:none"><label for="imCableLength">Cable Length</label><input id="imCableLength" type="text" maxlength="60" placeholder="e.g. 5 m" value="${esc(itemVal(record, 'cableLength'))}"></div>
+            </div>
+          </div>` : ''}
         </div>
         <div class="m-actions">
           <button class="btn" id="imCancel">Cancel</button>
@@ -3549,14 +3572,34 @@ function renderMastersPage(user, focus) {
     const saveBtn = overlay.querySelector('#imSave');
     const simBox = overlay.querySelector('#imSim');
     const field = (id) => overlay.querySelector(id);
+    const wireEl = field('#imWire');
+    const cableField = field('#imCableField');
+    const syncWire = () => {
+      if (!wireEl || !cableField) return;
+      cableField.style.display = wireEl.checked ? '' : 'none';
+      if (!wireEl.checked) field('#imCableLength').value = '';
+    };
+    if (wireEl) {
+      wireEl.addEventListener('change', syncWire);
+      syncWire();
+    }
     let existingId = null;
 
-    const collect = () => ({
-      name: field('#imName').value.trim(),
-      category: field('#imCategory').value.trim(),
-      subcategory: field('#imSub').value.trim(),
-      brand: field('#imBrand').value.trim()
-    });
+    const collect = () => {
+      const f = {
+        name: field('#imName').value.trim(),
+        category: field('#imCategory').value.trim(),
+        subcategory: field('#imSub').value.trim(),
+        brand: field('#imBrand').value.trim()
+      };
+      if (wireEl) {
+        f.unit = field('#imUnit').value.trim();
+        f.isWireCable = wireEl.checked;
+        f.cableLength = wireEl.checked ? field('#imCableLength').value.trim() : '';
+        f.connectivity = field('#imConnectivity').value.trim();
+      }
+      return f;
+    };
 
     function useExisting(m) {
       existingId = m.id;
@@ -3565,6 +3608,13 @@ function renderMastersPage(user, focus) {
       field('#imCategory').value = m.category || '';
       field('#imSub').value = m.subcategory || '';
       field('#imBrand').value = m.brand || '';
+      if (wireEl) {
+        field('#imUnit').value = m.unit || '';
+        wireEl.checked = !!m.isWireCable;
+        field('#imCableLength').value = m.cableLength || '';
+        field('#imConnectivity').value = m.connectivity || '';
+        syncWire();
+      }
       simBox.innerHTML = `<div class="im-selected">[OK] Using existing item <b>${esc(m.name)}</b>${m.code ? ' (' + esc(m.code) + ')' : ''}. No new record will be created.</div>`;
       saveBtn.textContent = 'Done - Using Existing Item';
       nameEl.focus();
@@ -3616,6 +3666,7 @@ function renderMastersPage(user, focus) {
     function save() {
       const f = collect();
       if (!f.name) return toast('Item name is required', true);
+      if (f.isWireCable && !f.cableLength) return toast('Cable length is required for wire/cable items', true);
       if (existingId) {
         const m = items.find((x) => String(x.id) === String(existingId));
         if (m) toast('Using existing item "' + m.name + '" - no new record created');
