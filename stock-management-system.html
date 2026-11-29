@@ -788,6 +788,14 @@ async function fetchCenters() {
   return data || [];
 }
 
+function isHiddenCentre(c) {
+  return /\((ES|BS|Loan)\)\s*$/i.test(String((c && c.name) || '').trim());
+}
+
+function visibleCentres(rows) {
+  return (rows || []).filter((c) => !isHiddenCentre(c));
+}
+
 async function fetchAllPages(builder) {
   const all = [];
   const PAGE = 1000;
@@ -1402,7 +1410,7 @@ function offSel(key, label, options, o = {}) {
 }
 
 function offCentreSel(key, label, centres, o = {}) {
-  return offSel(key, label, (centres || []).map((c) => [c.name, c.name + (c.type ? ' (' + c.type + ')' : '')]), o);
+  return offSel(key, label, visibleCentres(centres).map((c) => [c.name, c.name + (c.type ? ' (' + c.type + ')' : '')]), o);
 }
 
 function offTick(key, options, label, o = {}) {
@@ -1559,7 +1567,7 @@ function createCenterSearch(opts) {
 
   function renderList(q) {
     const query = (q || '').trim().toLowerCase();
-    const matches = query ? items.filter((c) => c.name.toLowerCase().includes(query)).slice(0, 40) : [];
+    const matches = query ? visibleCentres(items).filter((c) => c.name.toLowerCase().includes(query)).slice(0, 40) : [];
     if (!query) { drop.classList.remove('open'); drop.innerHTML = ''; return; }
     drop.innerHTML = matches.length
       ? matches.map((c) => `<div class="cs-item" data-id="${esc(c.id)}"><span>${esc(c.name)}</span><span class="badge ${badgeCls(c.type)}">${esc(c.type)}</span></div>`).join('')
@@ -2245,7 +2253,7 @@ function renderSCIFormsLogPage(user) {
         <div class="rt-row">
           <select id="sci_log_type" title="Filter by form"><option value="">All forms</option>${SCI_FORM_META.map((f) => `<option value="${f.code}">${f.code}</option>`).join('')}</select>
           <input type="text" id="sci_log_q" placeholder="Search sewadar / badge / centre">
-          <select id="sci_log_center" title="Filter by centre"><option value="">All centres</option>${centers.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
+          <select id="sci_log_center" title="Filter by centre"><option value="">All centres</option>${visibleCentres(centers).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
           <button class="btn primary" id="sci_log_go">Search Forms</button>
           <button class="btn" id="sci_log_reset">Reset</button>
           <div class="rt-right">
@@ -2358,11 +2366,12 @@ function renderStockPage(user, routeParams) {
   const fullScope = isAdmin() || isViewer();
 
   function scopeCenters() {
-    if (fullScope) return state.centers;
-    const me = state.centers.find((c) => String(c.id) === String(user.id));
+    const rows = visibleCentres(state.centers);
+    if (fullScope) return rows;
+    const me = rows.find((c) => String(c.id) === String(user.id));
     if (!me) return [];
     const byParent = {};
-    state.centers.forEach((c) => { (byParent[c.parentId || ''] = byParent[c.parentId || ''] || []).push(c); });
+    rows.forEach((c) => { (byParent[c.parentId || ''] = byParent[c.parentId || ''] || []).push(c); });
     const out = [];
     const walk = (node) => { out.push(node); (byParent[node.id] || []).forEach(walk); };
     walk(me);
@@ -3204,9 +3213,9 @@ function renderMastersPage(user, focus) {
     const typeOptions = centreLogin
       ? `<option value="SUB CENTRE"${typeVal === 'SUB CENTRE' ? ' selected' : ''}>SUB CENTRE</option><option value="POINT"${typeVal === 'POINT' ? ' selected' : ''}>POINT</option>`
       : `<option value="CENTRE"${typeVal === 'CENTRE' ? ' selected' : ''}>CENTRE</option><option value="SUB CENTRE"${typeVal === 'SUB CENTRE' ? ' selected' : ''}>SUB CENTRE</option><option value="POINT"${typeVal === 'POINT' ? ' selected' : ''}>POINT</option>`;
-    const parentRows = centreLogin
+    const parentRows = visibleCentres(centreLogin
       ? centreRows.filter((c) => !isEdit || String(c.id) !== String(existing.id))
-      : centreRows.filter((c) => (c.type || 'CENTRE') === 'CENTRE' && (!isEdit || String(c.id) !== String(existing.id)));
+      : centreRows.filter((c) => (c.type || 'CENTRE') === 'CENTRE' && (!isEdit || String(c.id) !== String(existing.id))));
     overlay.innerHTML = `
       <div class="modal" style="width:min(460px,94vw);max-width:none">
         <div class="modal-head">
@@ -4044,9 +4053,9 @@ async function openSCIUploadModal(file, expectedCode) {
     stockLoading = false;
     const type = n('suType');
     const centreSel = n('suCentre');
-    if (centreSel) centreSel.innerHTML = '<option value="">Select centre...</option>' + centres.map((c) => `<option value="${c.id}">${esc(c.name)}${c.type && c.type !== 'CENTRE' ? ' (' + esc(c.type) + ')' : ''}</option>`).join('');
+    if (centreSel) centreSel.innerHTML = '<option value="">Select centre...</option>' + visibleCentres(centres).map((c) => `<option value="${c.id}">${esc(c.name)}${c.type && c.type !== 'CENTRE' ? ' (' + esc(c.type) + ')' : ''}</option>`).join('');
     const destSel = n('suDest');
-    if (destSel) destSel.innerHTML = '<option value="">Select destination...</option>' + centres.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+    if (destSel) destSel.innerHTML = '<option value="">Select destination...</option>' + visibleCentres(centres).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
     refreshDatalist();
   });
 
@@ -4286,7 +4295,7 @@ END SCI PAGE HELPERS */
     // const cols = form.code === 'SCI45' ? ITEM_COLS.SCI45c : (ITEM_COLS[form.code] || ITEM_COLS.SCI43);
     // const destOptions = state.destinations.map((centre) => `<option value="${esc(centre.id)}">${esc(centre.name)} (${esc(centre.type)})</option>`).join('');
     // const oreq = { me, today, centres: state.destinations };
-    const destinationOptions = state.destinations.map((centre) => `<option value="${esc(centre.id)}">${esc(centre.name)} (${esc(centre.type)})</option>`).join('');
+    const destinationOptions = visibleCentres(state.destinations).map((centre) => `<option value="${esc(centre.id)}">${esc(centre.name)} (${esc(centre.type)})</option>`).join('');
 
     document.getElementById('sciEditor').innerHTML = `
       <div class="sci-meta-bar reg-toolbar" style="margin-bottom:14px">
@@ -4661,7 +4670,7 @@ function renderUserMasterPage(user) {
             </select></div>
             <div class="field" id="umCentreField"><label>Centre *</label><select id="umCentre">
               <option value="">Select centre</option>
-              ${centres.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
+              ${visibleCentres(centres).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
             </select></div>
           </div>
           <div class="m-actions">
