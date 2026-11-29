@@ -2832,55 +2832,35 @@ function renderStockPage(user, routeParams) {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
     overlay.innerHTML = `
-      <div class="modal" style="width:min(680px,94vw);max-width:none">
-        <div class="modal-head">
+      <div class="modal" style="width:min(760px,96vw);max-width:none;padding:16px 18px 14px;max-height:none;overflow:visible">
+        <div class="modal-head" style="padding-bottom:8px">
           <div>
             <h3>${entry ? 'Edit Verification Entry' : 'New Verification Entry'}</h3>
-            <p class="hint">${entry ? 'Update this row of the paper-style verification register; (A) can be corrected and Difference is computed automatically.' : 'Rows are appended to the paper-style register - edit (A) if needed and enter counted quantity as (B).'}</p>
+            <p class="hint">${entry ? 'Update this row of the paper-style verification register.' : 'Enter verification details; Difference is calculated in the register.'}</p>
           </div>
           <button class="btn sm" id="rmCancel">Close</button>
         </div>
-        <div class="modal-body">
-          <div class="modal-sec">
-            <div class="modal-sec-title">Entry</div>
-            <div class="modal-grid">
-              <div class="field">
-                <label>Satsang Place (Centre) *</label>
-                <select id="rm_centre">${scoped.map((c) => `<option value="${c.id}"${entry && Number(entry.centreId) === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
-              </div>
-              <div class="field">
-                <label>Name of Item *</label>
-                <select id="rm_item">${state.items.map((it) => `<option value="${esc(it)}"${entry && entry.item === it ? ' selected' : ''}>${esc(it)}</option>`).join('') || '<option value="">(no items yet)</option>'}</select>
-              </div>
+        <div class="modal-body" style="padding-top:10px">
+          <div class="modal-grid" style="gap:8px 12px">
+            <div class="field">
+              <label>Satsang Place (Centre) *</label>
+              <select id="rm_centre">${scoped.map((c) => `<option value="${c.id}"${entry && Number(entry.centreId) === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
             </div>
-          </div>
-          <div class="modal-sec">
-            <div class="modal-sec-title">Approval</div>
-            <div class="modal-grid">
-              <div class="field"><label>Approval Number</label><input id="rm_appr" placeholder="e.g. ARD/2026/001" value="${esc(entry ? entry.approvalNo || '' : '')}"></div>
-              <div class="field"><label>Approval Date</label><input type="date" id="rm_adate" value="${esc(entry && entry.approvalDate ? entry.approvalDate.slice(0, 10) : new Date().toISOString().slice(0, 10))}"></div>
-              <div class="field full"><label>Stock Register Page No.</label><input id="rm_page" placeholder="e.g. 12" value="${esc(entry ? entry.pageNo || '' : '')}"></div>
-              <div class="field full"><label>SCI Form No.</label><select id="rm_sciFormType"><option value=""${sciFormType ? '' : ' selected'}>None</option><option value="SCI15"${sciFormType === 'SCI15' ? ' selected' : ''}>SCI15</option><option value="SCI43"${sciFormType === 'SCI43' ? ' selected' : ''}>SCI43</option><option value="SCI34"${sciFormType === 'SCI34' ? ' selected' : ''}>SCI34</option><option value="SCI76"${sciFormType === 'SCI76' ? ' selected' : ''}>SCI76</option><option value="SCI53"${sciFormType === 'SCI53' ? ' selected' : ''}>SCI53</option><option value="SCI45"${sciFormType === 'SCI45' ? ' selected' : ''}>SCI45</option></select></div>
+            <div class="field">
+              <label>Name of Item *</label>
+              <select id="rm_item">${state.items.map((it) => `<option value="${esc(it)}"${entry && entry.item === it ? ' selected' : ''}>${esc(it)}</option>`).join('') || '<option value="">(no items yet)</option>'}</select>
             </div>
-          </div>
-          <div class="modal-sec">
-            <div class="modal-sec-title">Quantities</div>
-            <div class="modal-grid">
-              <div class="field"><label>Quantity as per Stock Register (A)</label><input type="number" id="rm_qtyA" min="0" value="${entry ? Number(entry.qtyA) : 0}"${isReadOnly() ? ' readonly' : ''}></div>
-              <div class="field"><label>Physically Available Quantity (B)</label><input type="number" id="rm_qtyB" min="0" value="${entry ? Number(entry.qtyB) : 0}"></div>
-              <div class="field"><label>Unit</label><input id="rm_unit" placeholder="e.g. mtr, nos, KG" value="${esc(entry ? entry.unit || unitOf(entry.centreId, entry.item) : '')}"></div>
-              <div class="field"><label>Difference (A-B)</label><input type="text" id="rm_diff" readonly value="${entry ? diffTxt(Number(entry.difference)) : 0}"></div>
-            </div>
-          </div>
-          <div class="modal-sec">
-            <div class="modal-sec-title">Remarks</div>
-            <div class="modal-grid">
-              <div class="field full"><label>Reason for Difference</label><input id="rm_reason" placeholder="Only if there is any difference" value="${esc(entry ? entry.reason || '' : '')}"></div>
-              <div class="field full"><label>Remarks</label><input id="rm_remarks" placeholder="Any remarks" value="${esc(entry ? entry.remarks || '' : '')}"></div>
-            </div>
+            <div class="field"><label>SCI Form No.</label><select id="rm_sciFormType"><option value=""${sciFormType ? '' : ' selected'}>None</option><option value="SCI15"${sciFormType === 'SCI15' ? ' selected' : ''}>SCI15</option><option value="SCI43"${sciFormType === 'SCI43' ? ' selected' : ''}>SCI43</option><option value="SCI34"${sciFormType === 'SCI34' ? ' selected' : ''}>SCI34</option><option value="SCI76"${sciFormType === 'SCI76' ? ' selected' : ''}>SCI76</option><option value="SCI53"${sciFormType === 'SCI53' ? ' selected' : ''}>SCI53</option><option value="SCI45"${sciFormType === 'SCI45' ? ' selected' : ''}>SCI45</option></select></div>
+            <div class="field"><label>Unit</label><input id="rm_unit" placeholder="e.g. NOS, KG, mtr" value="${esc(entry ? entry.unit || unitOf(entry.centreId, entry.item) : '')}"></div>
+            <div class="field"><label>Approval Number</label><input id="rm_appr" placeholder="e.g. ARD/2026/001" value="${esc(entry ? entry.approvalNo || '' : '')}"></div>
+            <div class="field"><label>Approval Date</label><input type="date" id="rm_adate" value="${esc(entry && entry.approvalDate ? entry.approvalDate.slice(0, 10) : new Date().toISOString().slice(0, 10))}"></div>
+            <div class="field"><label>Stock Register Page No.</label><input id="rm_page" placeholder="e.g. 12" value="${esc(entry ? entry.pageNo || '' : '')}"></div>
+            <div class="field"><label>Quantity Received</label><input type="number" id="rm_qtyB" min="0" value="${entry ? Number(entry.qtyB) : 0}"></div>
+            <div class="field"><label>Quantity as per Stock Register (A)</label><input type="number" id="rm_qtyA" min="0" value="${entry ? Number(entry.qtyA) : 0}"${isReadOnly() ? ' readonly' : ''}></div>
+            <div class="field"><label>Remarks</label><input id="rm_remarks" placeholder="Any remarks" value="${esc(entry ? entry.remarks || '' : '')}"></div>
           </div>
         </div>
-        <div class="m-actions">
+        <div class="m-actions" style="margin-top:10px;padding-top:10px">
           <button class="btn" id="rmCancel2">Cancel</button>
           <button class="btn primary" id="rmSave">${entry ? 'Save Changes' : 'Add Entry'}</button>
         </div>
@@ -2900,16 +2880,10 @@ function renderStockPage(user, routeParams) {
       const cur = Number(state.stock[cid] ? state.stock[cid][it] || 0 : 0);
       if (!qtyAEdited) n('rm_qtyA').value = entry ? Number(entry.qtyA) : cur;
       n('rm_unit').value = entry ? (entry.unit || unitOf(entry.centreId, entry.item)) : unitOf(cid, it);
-      syncDiff();
-    };
-    const syncDiff = () => {
-      const a = Number(n('rm_qtyA').value) || 0; const b = Number(n('rm_qtyB').value) || 0;
-      n('rm_diff').value = diffTxt(a - b);
     };
     n('rm_centre').addEventListener('change', () => { if (!entry) syncA(); });
     n('rm_item').addEventListener('change', () => { if (!entry) syncA(); });
-    n('rm_qtyA').addEventListener('input', () => { qtyAEdited = true; syncDiff(); });
-    n('rm_qtyB').addEventListener('input', syncDiff);
+    n('rm_qtyA').addEventListener('input', () => { qtyAEdited = true; });
 
     const close2 = () => { const b = n('rmCancel2'); if (b) b.addEventListener('click', close); };
     n('rmCancel').addEventListener('click', close);
@@ -2933,7 +2907,7 @@ function renderStockPage(user, routeParams) {
         qtyA,
         qtyB,
         unit: escTe('rm_unit')(),
-        reason: escTe('rm_reason')(),
+        reason: entry ? entry.reason || '' : '',
         remarks: escTe('rm_remarks')(),
         sciFormId: null,
         sciData: selectedSciForm ? { formType: selectedSciForm } : {}
