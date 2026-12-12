@@ -2993,8 +2993,8 @@ function renderStockPage(user, routeParams) {
               <label>Name of Item *</label>
               <select id="rm_item">${state.items.map((it) => `<option value="${esc(it)}"${entry && entry.item === it ? ' selected' : ''}>${esc(it)}</option>`).join('') || '<option value="">(no items yet)</option>'}</select>
             </div>
-            <div class="field"><label>SCI Form No.</label><select id="rm_sciFormType"><option value=""${sciFormType ? '' : ' selected'}>None</option><option value="SCI15"${sciFormType === 'SCI15' ? ' selected' : ''}>SCI15</option><option value="SCI43"${sciFormType === 'SCI43' ? ' selected' : ''}>SCI43</option><option value="SCI34"${sciFormType === 'SCI34' ? ' selected' : ''}>SCI34</option><option value="SCI76"${sciFormType === 'SCI76' ? ' selected' : ''}>SCI76</option><option value="SCI53"${sciFormType === 'SCI53' ? ' selected' : ''}>SCI53</option><option value="SCI45"${sciFormType === 'SCI45' ? ' selected' : ''}>SCI45</option></select></div>
-            <div class="field"><label for="rm_unit">Unit</label>${unitSelectHtml(entry ? entry.unit || unitOf(entry.centreId, entry.item) : '', 'rm_unit')}</div>
+            <div class="field"><label>SCI Form No. <span style="color:var(--red)">*</span></label><select id="rm_sciFormType" required><option value=""${sciFormType ? '' : ' selected'}>Select SCI form</option><option value="SCI15"${sciFormType === 'SCI15' ? ' selected' : ''}>SCI15</option><option value="SCI43"${sciFormType === 'SCI43' ? ' selected' : ''}>SCI43</option><option value="SCI34"${sciFormType === 'SCI34' ? ' selected' : ''}>SCI34</option><option value="SCI76"${sciFormType === 'SCI76' ? ' selected' : ''}>SCI76</option><option value="SCI53"${sciFormType === 'SCI53' ? ' selected' : ''}>SCI53</option><option value="SCI45"${sciFormType === 'SCI45' ? ' selected' : ''}>SCI45</option></select></div>
+            <div class="field"><label for="rm_unit">Unit <span style="color:var(--red)">*</span></label>${unitSelectHtml(entry ? entry.unit || unitOf(entry.centreId, entry.item) : '', 'rm_unit', 'required')}</div>
             <div class="field"><label>Approval Number</label><input id="rm_appr" placeholder="e.g. ARD/2026/001" value="${esc(entry ? entry.approvalNo || '' : '')}"></div>
             <div class="field"><label>Approval Date</label><input type="date" id="rm_adate" value="${esc(entry && entry.approvalDate ? entry.approvalDate.slice(0, 10) : new Date().toISOString().slice(0, 10))}"></div>
             <div class="field"><label>Stock Register Page No.</label><input id="rm_page" placeholder="e.g. 12" value="${esc(entry ? entry.pageNo || '' : '')}"></div>
@@ -3038,35 +3038,41 @@ function renderStockPage(user, routeParams) {
       const cid = n('rm_centre').value;
       const it = n('rm_item').value;
       const selectedSciForm = n('rm_sciFormType').value;
-      if (!cid || !it) return toast('Select a centre and an item', true);
+      const unit = escTe('rm_unit')();
+      const approvalNo = escTe('rm_appr')();
+      const approvalDate = n('rm_adate').value || null;
+      if (!cid) return toast('Please select a centre', true);
+      if (!it) return toast('Please select an item', true);
+      if (!selectedSciForm) return toast('Please select SCI form', true);
+      if (!unit) return toast('Please select unit', true);
+      if (!approvalNo) return toast('Please enter approval number', true);
+      if (!approvalDate) return toast('Please select approval date', true);
       const qtyB = Math.max(0, Number(n('rm_qtyB').value) || 0);
       const qtyA = Math.max(0, Number(n('rm_qtyA').value) || 0);
       const fields = {
         centreId: cid,
         item: it,
         pageNo: escTe('rm_page')(),
-        approvalNo: escTe('rm_appr')(),
-        approvalDate: n('rm_adate').value || null,
+        approvalNo,
+        approvalDate,
         qtyA,
         qtyB,
-        unit: escTe('rm_unit')(),
+        unit,
         reason: entry ? entry.reason || '' : '',
         remarks: escTe('rm_remarks')(),
         sciFormId: null,
-        sciData: selectedSciForm ? { formType: selectedSciForm } : {}
+        sciData: { formType: selectedSciForm }
       };
       n('rmSave').disabled = true;
       try {
         if (entry) await updateStockRegisterEntry(entry.id, fields);
         else await createStockRegisterEntry(fields);
         let applied = false;
-        if (fields.approvalNo && fields.approvalDate) {
-          try {
-            await updateStock(cid, { [it]: qtyB }, { [it]: fields.unit });
-            applied = true;
-          } catch (err) { toast('Book figure update failed: ' + err.message, true); }
-        }
-        toast(applied ? 'Entry saved and centre book figure updated to ' + qtyB : (entry ? 'Entry updated' : 'Stock entry added'));
+        try {
+          await updateStock(cid, { [it]: qtyB }, { [it]: fields.unit });
+          applied = true;
+        } catch (err) { toast('Stock update failed: ' + err.message, true); }
+        toast(applied ? 'Entry saved and centre stock updated to ' + qtyB : (entry ? 'Entry saved but stock not updated' : 'Stock entry added but stock not updated'));
         close();
         load();
       } catch (err) { n('rmSave').disabled = false; toast(err.message, true); }
