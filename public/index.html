@@ -1961,7 +1961,7 @@ function renderDashboardPage(user, routeParams) {
       const isSelected = selectedCentreId === String(c.id);
       const children = childrenOf(c.id).filter((x) => ids.has(String(x.id)));
       const selectedChild = isSelected && selectedStockMode === 'exact' ? String(selectedStockId || '') : '';
-      const options = ['<option value="">Combined (centre + all sub centres / points)</option>']
+      const options = ['<option value="">Select sub centre / point</option>']
         .concat(children.map((x) => `<option value="${esc(x.id)}"${String(x.id) === selectedChild ? ' selected' : ''}>${esc(x.name)}${x.type ? ' (' + esc(x.type) + ')' : ''}</option>`))
         .join('');
       return `<div class="card card-link card-compact t-centre${isSelected ? ' card-found' : ''}" data-centre="${c.id}" role="button" tabindex="0" title="Click to show stock of ${esc(c.name)}">
