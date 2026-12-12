@@ -705,6 +705,7 @@ async function login(username, password) {
   const { data: prof, error: perr } = await sb.from('profiles').select('*').eq('id', data.user.id).single();
   if (perr || !prof) throw new Error('Profile for this login was not found');
   const user = buildUser(prof);
+  user.authId = data.user.id;
   setSession(data.session.access_token, user);
   return { token: data.session.access_token, user };
 }
@@ -1041,9 +1042,12 @@ async function updateDocumentRecord(id, patch) {
 
 async function createDocumentRecord(fields) {
   requireWrite();
+  const authId = (getUser() && getUser().authId) || (await sb.auth.getSession()).data?.session?.user?.id || null;
   const { error } = await sb.from('documents').insert({
     name: (fields.name || '').trim(),
     description: (fields.description || '').trim(),
+    createdBy: authId,
+    updatedBy: authId,
     updatedAt: new Date().toISOString()
   });
   if (error) throw new Error(error.message);
@@ -1051,8 +1055,16 @@ async function createDocumentRecord(fields) {
 
 async function deleteDocumentRecord(id) {
   requireWrite();
-  const { error } = await sb.from('documents').delete().eq('id', Number(id));
+  const u = getUser() || {};
+  let q = sb.from('documents').delete().eq('id', Number(id));
+  if (!isSuperAdmin()) {
+    const authId = u.authId || (await sb.auth.getSession()).data?.session?.user?.id || null;
+    if (!authId) throw new Error('Please log in again to delete your document');
+    q = q.eq('createdBy', authId);
+  }
+  const { data, error } = await q.select('id');
   if (error) throw new Error(error.message);
+  if (!data || !data.length) throw new Error('You can delete only documents added by you');
 }
 
 async function fetchSCIForms(qs) {
@@ -3840,7 +3852,11 @@ function renderMastersPage(user, focus) {
       const m = /^DOC-(\d+)$/i.exec(String(d.docNo || '').trim());
       return m ? String(Number(m[1])).padStart(12, '0') : String(d.docNo || '');
     });
-    docList.innerHTML = list.map((d) => `
+    const me = getUser() || {};
+    docList.innerHTML = list.map((d) => {
+      const mine = !!(me.authId && d.createdBy && String(d.createdBy) === String(me.authId));
+      const canDelete = isSuperAdmin() || mine;
+      return `
       <tr>
         <td><span class="item-code">${esc(d.docNo || 'DOC-###')}</span></td>
         <td><span class="item-name">${esc(d.name)}</span><div class="doc-desc">${esc(d.description || '')}</div></td>
@@ -3852,12 +3868,22 @@ function renderMastersPage(user, focus) {
             ${d.document ? `<a class="file-link" href="${storageFileUrl(d.document)}" target="_blank" title="${esc(d.documentName || '')}">Open Word</a>` : ''}
           </div>
         </td>
-         <td class="col-sticky"><button class="btn red sm" data-act="deldoc" data-id="${d.id}">Delete</button></td>
-      </tr>`).join('');
+         <td class="col-sticky">${canDelete ? `<button class="btn red sm" data-act="deldoc" data-id="${d.id}">Delete</button>` : ''}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  async function ensureAuthId() {
+    const u = getUser();
+    if (!u || u.authId) return u;
+    const { data } = await sb.auth.getSession();
+    const id = data && data.session && data.session.user && data.session.user.id;
+    if (id) { u.authId = id; localStorage.setItem('sms_user', JSON.stringify(u)); }
+    return u;
   }
 
   function loadDocs() {
-    return fetchDocuments().then(async (rows) => {
+    return ensureAuthId().then(() => fetchDocuments()).then(async (rows) => {
       docs = rows;
       const missing = docs.filter((d) => !String(d.docNo || '').trim()).sort((a, b) => Number(a.id) - Number(b.id));
       if (missing.length) {
