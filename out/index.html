@@ -1887,6 +1887,7 @@ function renderDashboardPage(user, routeParams) {
   let centers = [];
   let allForms = [];
   let stockData = { items: [], stock: {}, unit: {} };
+  let stockEntries = [];
   let selectedCentreId = routeParams && routeParams.get('c') ? String(routeParams.get('c')) : null;
   let selectedStockId = selectedCentreId;
   let selectedStockMode = 'combined';
@@ -2122,11 +2123,13 @@ function renderDashboardPage(user, routeParams) {
       <div class="logo-banner">
         <div>
           <h2>${esc(title)}</h2>
-          <p>Centre stock overview and pending SCI approvals.</p>
+          <p>Centre stock overview, pending SCI approvals, and recent centre stock entries.</p>
         </div>
       </div>
       <div class="card" style="margin-bottom:12px"><h3>Pending Approvals</h3></div>
       <div class="table-wrap" style="margin-bottom:18px"><div id="dashTable"></div></div>
+      <div class="card" style="margin-bottom:12px"><h3>Recent Stock Entries (All Centres)</h3></div>
+      <div class="table-wrap" style="margin-bottom:18px"><div id="dashStockEntries"></div></div>
       <div id="dashStockPanel"></div>
       <div class="card" style="margin-bottom:18px">
         <div class="center-search" style="margin-bottom:10px"><div class="cs-wrap"><input class="cs-input" id="dashCentreSearch" placeholder="Search centre" autocomplete="off" value="${esc(centreQuery)}"></div></div>
@@ -2137,13 +2140,32 @@ function renderDashboardPage(user, routeParams) {
     renderCards();
     renderStockPanel();
     renderFormList();
+    renderStockEntries();
+  }
+
+  function renderStockEntries() {
+    const host = document.getElementById('dashStockEntries');
+    if (!host) return;
+    const ids = scopedIds();
+    const rows = (stockEntries || []).filter((e) => ids.has(String(e.centreId))).slice(0, 20);
+    if (!rows.length) { host.innerHTML = '<div class="empty">No stock entries found</div>'; return; }
+    host.innerHTML = `
+      <table class="dt">
+        <thead><tr><th>Date</th><th>Centre</th><th>Item</th><th class="num">Qty A</th><th class="num">Qty B</th><th>Unit</th><th>SCI Form</th><th>Source</th></tr></thead>
+        <tbody>${rows.map((e) => {
+          const c = centers.find((x) => String(x.id) === String(e.centreId));
+          const sci = String((e.sciData && e.sciData.formType) || (e.sciFormId ? 'SCI' : '-'));
+          return `<tr><td>${esc(String(e.verifiedAt || '').slice(0, 10))}</td><td>${esc(c ? c.name : e.centreName || e.centreId)}</td><td>${esc(e.item || '')}</td><td class="num">${Number(e.qtyA) || 0}</td><td class="num">${Number(e.qtyB) || 0}</td><td>${esc(e.unit || '-')}</td><td>${esc(sci)}</td><td>${esc(e.source || 'Manual')}</td></tr>`;
+        }).join('')}</tbody>
+      </table>`;
   }
 
   async function load() {
-    const [centerRows, forms, stock] = await Promise.all([fetchCenters(), fetchSCIForms('status=pending'), fetchStock()]);
+    const [centerRows, forms, stock, entries] = await Promise.all([fetchCenters(), fetchSCIForms('status=pending'), fetchStock(), fetchStockRegister().catch(() => [])]);
     centers = centerRows;
     allForms = forms;
     stockData = stock;
+    stockEntries = Array.isArray(entries) ? entries : [];
     render();
   }
 
