@@ -1876,6 +1876,8 @@ function renderDashboardPage(user, routeParams) {
   let allForms = [];
   let stockData = { items: [], stock: {}, unit: {} };
   let selectedCentreId = routeParams && routeParams.get('c') ? String(routeParams.get('c')) : null;
+  let selectedStockId = selectedCentreId;
+  let selectedStockMode = 'combined';
   let centreQuery = '';
   let dashSort = { key: null, dir: 'asc' };
 
@@ -1916,6 +1918,20 @@ function renderDashboardPage(user, routeParams) {
     return Object.keys(totals).sort((a, b) => a.localeCompare(b)).map((item) => ({ item, qty: totals[item], unit: units[item] || '' }));
   }
 
+  function stockRowsForExact(id) {
+    return Object.entries((stockData.stock && stockData.stock[id]) || {})
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([item, qty]) => ({ item, qty: Number(qty) || 0, unit: ((stockData.unit && stockData.unit[id]) || {})[item] || '' }));
+  }
+
+  function childrenOf(id) {
+    return visibleCenterRows().filter((c) => String(c.parentId || '') === String(id)).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  function stockTargetId() {
+    return String(selectedStockId || selectedCentreId || '');
+  }
+
   function badge() { return '<span class="badge amber">Pending</span>'; }
 
   function dashVal(f, k) {
@@ -1942,25 +1958,56 @@ function renderDashboardPage(user, routeParams) {
     host.innerHTML = rows.map((c) => {
       const childCount = Math.max(0, descendantIds(c.id).length - 1);
       const itemCount = stockRowsFor(c.id).length;
-      return `<div class="card card-link card-compact t-centre${selectedCentreId === String(c.id) ? ' card-found' : ''}" data-centre="${c.id}" role="button" tabindex="0" title="Click to show stock of ${esc(c.name)}">
+      const isSelected = selectedCentreId === String(c.id);
+      const children = childrenOf(c.id).filter((x) => ids.has(String(x.id)));
+      const selectedChild = isSelected && selectedStockMode === 'exact' ? String(selectedStockId || '') : '';
+      const options = ['<option value="">Combined (centre + all sub centres / points)</option>']
+        .concat(children.map((x) => `<option value="${esc(x.id)}"${String(x.id) === selectedChild ? ' selected' : ''}>${esc(x.name)}${x.type ? ' (' + esc(x.type) + ')' : ''}</option>`))
+        .join('');
+      return `<div class="card card-link card-compact t-centre${isSelected ? ' card-found' : ''}" data-centre="${c.id}" role="button" tabindex="0" title="Click to show stock of ${esc(c.name)}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
           <div class="center-name">${esc(c.name)}</div><span class="badge navy">Centre</span>
         </div>
         <div class="mini-meta">${childCount} sub centre / point${childCount === 1 ? '' : 's'} - ${itemCount} stock item${itemCount === 1 ? '' : 's'}</div>
+        ${isSelected ? `<div style="margin-top:10px" data-stop-card>
+          <label style="display:block;font-size:11px;color:var(--muted);margin-bottom:4px">Show stock for</label>
+          <select class="cs-input" data-subcentre="${c.id}" style="padding:8px 10px;font-size:12px">${options}</select>
+        </div>` : ''}
       </div>`;
     }).join('') || '<div class="empty">No centres found</div>';
     host.querySelectorAll('[data-centre]').forEach((el) => {
       const open = () => {
-        selectedCentreId = String(el.dataset.centre);
+        const next = String(el.dataset.centre);
+        if (selectedCentreId !== next) {
+          selectedCentreId = next;
+          selectedStockId = next;
+          selectedStockMode = 'combined';
+        }
         render();
         const panel = document.getElementById('dashStockPanel');
         if (panel && panel.firstElementChild) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
       };
-      el.addEventListener('click', open);
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('[data-stop-card]')) return;
+        open();
+      });
       el.addEventListener('keydown', (e) => {
+        if (e.target.closest('[data-stop-card]')) return;
         if (e.key !== 'Enter' && e.key !== ' ') return;
         e.preventDefault();
         open();
+      });
+    });
+    host.querySelectorAll('[data-subcentre]').forEach((sel) => {
+      sel.addEventListener('click', (e) => e.stopPropagation());
+      sel.addEventListener('change', () => {
+        selectedCentreId = String(sel.dataset.subcentre);
+        const v = String(sel.value || '');
+        selectedStockMode = v ? 'exact' : 'combined';
+        selectedStockId = v || selectedCentreId;
+        render();
+        const panel = document.getElementById('dashStockPanel');
+        if (panel && panel.firstElementChild) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     });
   }
@@ -1970,31 +2017,37 @@ function renderDashboardPage(user, routeParams) {
     if (!host) return;
     if (!selectedCentreId) { host.innerHTML = ''; return; }
     const c = centers.find((x) => String(x.id) === String(selectedCentreId));
-    if (!c) { selectedCentreId = null; host.innerHTML = ''; return; }
-    const totals = stockRowsFor(selectedCentreId);
-    const byCentre = descendantIds(selectedCentreId).map((id) => {
+    if (!c) { selectedCentreId = null; selectedStockId = null; selectedStockMode = 'combined'; host.innerHTML = ''; return; }
+    const targetId = stockTargetId();
+    const target = centers.find((x) => String(x.id) === String(targetId)) || c;
+    const isExact = selectedStockMode === 'exact' && String(targetId) !== String(selectedCentreId);
+    const totals = isExact ? stockRowsForExact(targetId) : stockRowsFor(selectedCentreId);
+    const byCentre = isExact ? [] : descendantIds(selectedCentreId).map((id) => {
       const row = centers.find((x) => String(x.id) === String(id));
-      const items = Object.entries(stockData.stock[id] || {}).sort((a, b) => a[0].localeCompare(b[0])).map(([item, qty]) => ({ item, qty: Number(qty) || 0, unit: (stockData.unit[id] || {})[item] || '' }));
+      const items = stockRowsForExact(id);
       return { name: row ? row.name : id, items };
     }).filter((x) => x.items.length);
+    const title = isExact ? `${c.name} / ${target.name} - Stock Overview` : `${c.name} - Stock Overview`;
+    const subTitle = isExact ? `Stock for selected sub centre / point` : `Combined stock (centre + sub centres / points)`;
     host.innerHTML = `
       <div class="card" style="margin-bottom:18px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px">
-          <h3>${esc(c.name)} - Stock Overview</h3>
+          <h3>${esc(title)}</h3>
           <button class="btn sm" id="dashClearStock">Close stock view</button>
         </div>
-        <div class="modal-sec-title">Combined stock (centre + sub centres / points)</div>
-        <div class="table-wrap" style="margin-bottom:16px">
+        <div class="modal-sec-title">${esc(subTitle)}</div>
+        <div class="table-wrap" style="${isExact ? '' : 'margin-bottom:16px'}">
           <table class="dt"><thead><tr><th>Item</th><th class="num">Qty</th><th>Unit</th></tr></thead>
           <tbody>${totals.length ? totals.map((r) => `<tr><td>${esc(r.item)}</td><td class="num">${r.qty}</td><td>${esc(r.unit || '-')}</td></tr>`).join('') : '<tr><td colspan="3" class="empty">No stock found</td></tr>'}</tbody></table>
         </div>
+        ${isExact ? '' : `
         <div class="modal-sec-title">Centre-wise stock</div>
         <div class="table-wrap">
           <table class="dt"><thead><tr><th>Centre</th><th>Item</th><th class="num">Qty</th><th>Unit</th></tr></thead>
           <tbody>${byCentre.length ? byCentre.map((x) => x.items.map((r) => `<tr><td>${esc(x.name)}</td><td>${esc(r.item)}</td><td class="num">${r.qty}</td><td>${esc(r.unit || '-')}</td></tr>`).join('')).join('') : '<tr><td colspan="4" class="empty">No stock found</td></tr>'}</tbody></table>
-        </div>
+        </div>`}
       </div>`;
-    host.querySelector('#dashClearStock').addEventListener('click', () => { selectedCentreId = null; render(); });
+    host.querySelector('#dashClearStock').addEventListener('click', () => { selectedCentreId = null; selectedStockId = null; selectedStockMode = 'combined'; render(); });
   }
 
   function renderFormList() {
