@@ -25,8 +25,7 @@ max_rows = 1000
 
 [api.tls]
 # Enable HTTPS endpoints locally using a self-signed certificate.
-enabled = false
-# Paths to self-signed certificate pair.
+enabled = true
 # cert_path = "../certs/my-cert.pem"
 # key_path = "../certs/my-key.pem"
 
