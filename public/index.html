@@ -1777,13 +1777,12 @@ const GROUPS = [
     document.addEventListener('click', () => { userDrop.classList.remove('open'); userBtn.setAttribute('aria-expanded', 'false'); });
     userDrop.addEventListener('click', (e) => e.stopPropagation());
   }
-  const clearStockBtn = app.querySelector('#clearStockBtn');
+    const clearStockBtn = app.querySelector('#clearStockBtn');
   if (clearStockBtn) {
     clearStockBtn.addEventListener('click', async () => {
       if (confirm('Are you sure you want to clear ALL stock register entries from every centre? This cannot be undone.')) {
         try {
           await clearStockRegister();
-          toast('All stock register entries cleared from all centres', false);
         } catch (err) {
           toast(err.message || 'Failed to clear stock register', true);
         }
@@ -1796,7 +1795,6 @@ const GROUPS = [
       if (confirm('Are you sure you want to set ALL stock to zero from every centre? This cannot be undone.')) {
         try {
           await setStockToZero();
-          toast('All stock set to zero from all centres', false);
         } catch (err) {
           toast(err.message || 'Failed to set stock to zero', true);
         }

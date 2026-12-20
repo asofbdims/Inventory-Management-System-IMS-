@@ -889,33 +889,7 @@ async function setStockToZero() {
   loadStockRegister();
 }
 
-const clearStockBtn = document.querySelector('#clearStockBtn');
-if (clearStockBtn) {
-  clearStockBtn.addEventListener('click', async () => {
-    if (confirm('Are you sure you want to clear ALL stock register entries from every centre? This cannot be undone.')) {
-      try {
-        await clearStockRegister();
-        alert('All stock register entries cleared from all centres');
-      } catch (err) {
-        alert(err.message || 'Failed to clear stock register');
-      }
-    }
-  });
-}
 
-const setStockZeroBtn = document.querySelector('#setStockZeroBtn');
-if (setStockZeroBtn) {
-  setStockZeroBtn.addEventListener('click', async () => {
-    if (confirm('Are you sure you want to set ALL stock to zero from every centre? This cannot be undone.')) {
-      try {
-        await setStockToZero();
-        alert('All stock set to zero from all centres');
-      } catch (err) {
-        alert(err.message || 'Failed to set stock to zero');
-      }
-    }
-  });
-}
 
 async function updateStockRegisterEntry(id, f) {
   requireWrite();
@@ -1798,6 +1772,30 @@ const GROUPS = [
     sb.auth.signOut();
     location.hash = '/login';
   });
+  const clearStockBtn = app.querySelector('#clearStockBtn');
+  if (clearStockBtn) {
+    clearStockBtn.addEventListener('click', async () => {
+      if (confirm('Are you sure you want to clear ALL stock register entries from every centre? This cannot be undone.')) {
+        try {
+          await clearStockRegister();
+        } catch (err) {
+          alert(err.message || 'Failed to clear stock register');
+        }
+      }
+    });
+  }
+  const setStockZeroBtn = app.querySelector('#setStockZeroBtn');
+  if (setStockZeroBtn) {
+    setStockZeroBtn.addEventListener('click', async () => {
+      if (confirm('Are you sure you want to set ALL stock to zero from every centre? This cannot be undone.')) {
+        try {
+          await setStockToZero();
+        } catch (err) {
+          alert(err.message || 'Failed to set stock to zero');
+        }
+      }
+    });
+  }
   const userBtn = app.querySelector('#userBtn');
   const userDrop = app.querySelector('#userDrop');
   if (userBtn && userDrop) {
