@@ -739,15 +739,33 @@ function toast(msg, isError) {
   setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .25s'; setTimeout(() => el.remove(), 250); }, 3200);
 }
 
-function getToken() { return localStorage.getItem('sms_token'); }
-function getUser() { try { return JSON.parse(localStorage.getItem('sms_user') || 'null'); } catch (e) { return null; } }
+const memoryStore = Object.create(null);
+function safeStorageGet(key) {
+  try {
+    const value = localStorage.getItem(key);
+    return value === null && key in memoryStore ? memoryStore[key] : value;
+  } catch (e) {
+    return key in memoryStore ? memoryStore[key] : null;
+  }
+}
+function safeStorageSet(key, value) {
+  const text = String(value);
+  memoryStore[key] = text;
+  try { localStorage.setItem(key, text); } catch (e) {}
+}
+function safeStorageRemove(key) {
+  delete memoryStore[key];
+  try { localStorage.removeItem(key); } catch (e) {}
+}
+function getToken() { return safeStorageGet('sms_token'); }
+function getUser() { try { return JSON.parse(safeStorageGet('sms_user') || 'null'); } catch (e) { return null; } }
 function setSession(token, user) {
-  localStorage.setItem('sms_token', token);
-  localStorage.setItem('sms_user', JSON.stringify(user));
+  safeStorageSet('sms_token', token);
+  safeStorageSet('sms_user', JSON.stringify(user));
 }
 function clearSession() {
-  localStorage.removeItem('sms_token');
-  localStorage.removeItem('sms_user');
+  safeStorageRemove('sms_token');
+  safeStorageRemove('sms_user');
 }
 function isAdmin() {
   const u = getUser();
@@ -860,8 +878,7 @@ async function createStockRegisterEntry(f) {
     reason: String(f.reason || '').trim(),
     remarks: String(f.remarks || '').trim(),
     sciFormId: f.sciFormId || null,
-    sciData: f.sciData || {}status: "pending",
-sciData: f.sciData || {},  , 
+    sciData: f.sciData || {},
     verifiedBy: (getUser() && getUser().name) || ''
   });
   if (error) throw new Error(error.message);
@@ -1678,11 +1695,6 @@ function renderShell(user, activePage) {
     'masters-item-general.html': { label: 'General Item', icon: 'master', href: '#/masters/item/general' },
     'masters-doc.html': { label: 'Document Master', icon: 'master', href: '#/masters/doc' },
     'masters-user.html': { label: 'User Master', icon: 'master', href: '#/masters/user' },
-,
-,
-,
-,
-,
     'sci34.html': { label: 'SCI34', icon: 'forms', href: '#/forms/SCI34' },
 
   };
@@ -1809,10 +1821,10 @@ const GROUPS = [
   }
   const shellEl = app.querySelector('.shell');
   const sideToggle = app.querySelector('#sideToggle');
-  if (shellEl && localStorage.getItem('ims_sidebar_mini') === '1') shellEl.classList.add('mini');
+  if (shellEl && safeStorageGet('ims_sidebar_mini') === '1') shellEl.classList.add('mini');
   if (sideToggle) sideToggle.addEventListener('click', () => {
     const mini = shellEl.classList.toggle('mini');
-    localStorage.setItem('ims_sidebar_mini', mini ? '1' : '0');
+    safeStorageSet('ims_sidebar_mini', mini ? '1' : '0');
   });
   app.querySelectorAll('.nav-parent').forEach((b) => b.addEventListener('click', () => {
     b.classList.toggle('open');
@@ -2014,6 +2026,2957 @@ function renderDashboardPage(user, routeParams) {
   }
 
   function renderCards() {
-    // Centre cards removed from dashboard - no-op
     return;
+  }
+
+  function renderStockPanel() {
+    const host = document.getElementById('dashStockPanel');
+    if (!host) return;
+    if (!selectedCentreId) { host.innerHTML = ''; return; }
+    const c = centers.find((x) => String(x.id) === String(selectedCentreId));
+    if (!c) { selectedCentreId = null; selectedStockId = null; selectedStockMode = 'combined'; host.innerHTML = ''; return; }
+    const targetId = stockTargetId();
+    const target = centers.find((x) => String(x.id) === String(targetId)) || c;
+    const isExact = selectedStockMode === 'exact' && String(targetId) !== String(selectedCentreId);
+    const totals = isExact ? stockRowsForExact(targetId) : stockRowsFor(selectedCentreId);
+    const byCentre = isExact ? [] : descendantIds(selectedCentreId).map((id) => {
+      const row = centers.find((x) => String(x.id) === String(id));
+      const items = stockRowsForExact(id);
+      return { name: row ? row.name : id, items };
+    }).filter((x) => x.items.length);
+    const title = isExact ? `${c.name} / ${target.name} - Stock Overview` : `${c.name} - Stock Overview`;
+    const subTitle = isExact ? `Stock for selected sub centre / point` : `Combined stock (centre + sub centres / points)`;
+    host.innerHTML = `
+      <div class="card" style="margin-bottom:18px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px">
+          <h3>${esc(title)}</h3>
+          <button class="btn sm" id="dashClearStock">Close stock view</button>
+        </div>
+        <div class="modal-sec-title">${esc(subTitle)}</div>
+        <div class="table-wrap" style="${isExact ? '' : 'margin-bottom:16px'}">
+          <table class="dt"><thead><tr><th>Item</th><th class="num">Qty</th><th>Unit</th></tr></thead>
+          <tbody>${totals.length ? totals.map((r) => `<tr><td>${esc(r.item)}</td><td class="num">${r.qty}</td><td>${esc(r.unit || '-')}</td></tr>`).join('') : '<tr><td colspan="3" class="empty">No stock found</td></tr>'}</tbody></table>
+        </div>
+        ${isExact ? '' : `
+        <div class="modal-sec-title">Centre-wise stock</div>
+        <div class="table-wrap">
+          <table class="dt"><thead><tr><th>Centre</th><th>Item</th><th class="num">Qty</th><th>Unit</th></tr></thead>
+          <tbody>${byCentre.length ? byCentre.map((x) => x.items.map((r) => `<tr><td>${esc(x.name)}</td><td>${esc(r.item)}</td><td class="num">${r.qty}</td><td>${esc(r.unit || '-')}</td></tr>`).join('')).join('') : '<tr><td colspan="4" class="empty">No stock found</td></tr>'}</tbody></table>
+        </div>`}
+      </div>`;
+    host.querySelector('#dashClearStock').addEventListener('click', () => { selectedCentreId = null; selectedStockId = null; selectedStockMode = 'combined'; render(); });
+  }
+
+  function renderFormList() {
+    const ids = scopedIds();
+    let forms = allForms.filter((f) => ids.has(String(f.centreId)) && String(f.status || '') === 'pending');
+    if (dashSort.key) {
+      const dir = dashSort.dir === 'asc' ? 1 : -1;
+      forms = forms.slice().sort((a, b) => {
+        const va = dashVal(a, dashSort.key); const vb = dashVal(b, dashSort.key);
+        if (va < vb) return -1 * dir;
+        if (va > vb) return 1 * dir;
+        return 0;
+      });
+    }
+    const table = document.getElementById('dashTable');
+    if (!forms.length) { table.innerHTML = ''; return; }
+    const dcols = [
+      ['date', 'Date'], ['form', 'Form'], ['centre', 'Centre'], ['sewadar', 'Sewadar'], ['badge', 'Badge No.'],
+      ['approval', 'Approval No.'], ['destination', 'Destination'], ['amount', 'Amount'], ['status', 'Status']
+    ];
+    const head = dcols.map(([k, label]) => {
+      const active = dashSort.key === k;
+      const ic = active ? (dashSort.dir === 'asc' ? '&#9650;' : '&#9660;') : '&#8645;';
+      return '<th><span class="th-label" data-sort="' + k + '">' + label + '<span class="sort-ic' + (active ? ' active' : '') + '">' + ic + '</span></span></th>';
+    }).join('');
+    table.innerHTML = `
+      <table class="dt">
+        <thead><tr>${head}</tr></thead>
+        <tbody>${forms.map((f) => `
+          <tr title="Click to open the full form" data-form-id="${esc(f.id)}">
+            <td>${esc((f.submittedAt || '').slice(0, 10))}</td>
+            <td><b>${esc(f.formType)}</b><br><small>${esc(f.formTitle || '')}</small></td>
+            <td>${esc(f.centreName)}</td>
+            <td>${esc(f.sewadarName)}</td>
+            <td class="mono">${esc(f.sewadarBadge)}</td>
+            <td>${esc((f.details && f.details.approvalNo) || '-')}</td>
+            <td>${esc(f.destinationCentreName || '-')}</td>
+            <td>${esc(f.amount || '-')}</td>
+            <td>${badge()}</td>
+          </tr>`).join('')}</tbody>
+      </table>`;
+    table.querySelectorAll('[data-sort]').forEach((el) => el.addEventListener('click', () => {
+      const k = el.dataset.sort;
+      if (dashSort.key === k) dashSort.dir = dashSort.dir === 'asc' ? 'desc' : 'asc';
+      else { dashSort.key = k; dashSort.dir = 'asc'; }
+      renderFormList();
+    }));
+    table.onclick = (e) => {
+      if (e.target.closest('a, button')) return;
+      const tr = e.target.closest('tr[data-form-id]');
+      if (!tr) return;
+      const form = allForms.find((f) => String(f.id) === String(tr.dataset.formId));
+      if (form) openSCIFormDetail(form, renderFormList);
+    };
+  }
+
+  function render() {
+    const title = isReadOnly() ? 'Read-only Viewer Dashboard' : isAdmin() ? 'Main ASO Admin Dashboard' : isViewer() ? 'ASO Viewer Dashboard' : ((user && user.name) || 'Dashboard');
+    content.innerHTML = `
+      <div class="logo-banner">
+        <div>
+          <h2>${esc(title)}</h2>
+          <p>Centre stock overview, pending SCI approvals, and recent centre stock entries.</p>
+        </div>
+      </div>
+      <div class="card" style="margin-bottom:12px"><h3>Pending Approvals</h3></div>
+      <div class="table-wrap" style="margin-bottom:18px"><div id="dashTable"></div></div>
+      <div class="card" style="margin-bottom:12px"><h3>Recent Stock Entries (All Centres)</h3></div>
+      <div class="table-wrap" style="margin-bottom:18px"><div id="dashStockEntries"></div></div>
+      <div id="dashStockPanel"></div>
+      <div class="card" style="margin-bottom:18px">
+        <div class="center-search" style="margin-bottom:10px"><div class="cs-wrap"><input class="cs-input" id="dashCentreSearch" placeholder="Search centre" autocomplete="off" value="${esc(centreQuery)}"></div></div>
+        <div id="dashCentreCards" class="grid cols-4"></div>
+      </div>
+    `;
+    document.getElementById('dashCentreSearch').addEventListener('input', (e) => { centreQuery = e.target.value; renderCards(); });
+    renderCards();
+    renderStockPanel();
+    renderFormList();
+    renderStockEntries();
+  }
+
+  function renderStockEntries() {
+    const host = document.getElementById('dashStockEntries');
+    if (!host) return;
+    const ids = scopedIds();
+    const rows = (stockEntries || []).filter((e) => ids.has(String(e.centreId))).slice(0, 20);
+    if (!rows.length) { host.innerHTML = '<div class="empty">No stock entries found</div>'; return; }
+    host.innerHTML = `
+      <table class="dt">
+        <thead><tr><th>Date</th><th>Centre</th><th>Item</th><th class="num">Qty A</th><th class="num">Qty B</th><th>Unit</th><th>SCI Form</th><th>Source</th></tr></thead>
+        <tbody>${rows.map((e) => {
+          const c = centers.find((x) => String(x.id) === String(e.centreId));
+          const sci = String((e.sciData && e.sciData.formType) || (e.sciFormId ? 'SCI' : '-'));
+          return `<tr><td>${esc(String(e.verifiedAt || '').slice(0, 10))}</td><td>${esc(c ? c.name : e.centreName || e.centreId)}</td><td>${esc(e.item || '')}</td><td class="num">${Number(e.qtyA) || 0}</td><td class="num">${Number(e.qtyB) || 0}</td><td>${esc(e.unit || '-')}</td><td>${esc(sci)}</td><td>${esc(e.source || 'Manual')}</td></tr>`;
+        }).join('')}</tbody>
+      </table>`;
+  }
+
+  async function load() {
+    const [centerRows, forms, stock, entries] = await Promise.all([fetchCenters(), fetchSCIForms('status=pending'), fetchStock(), fetchStockRegister().catch(() => [])]);
+    centers = centerRows;
+    allForms = forms;
+    stockData = stock;
+    stockEntries = Array.isArray(entries) ? entries : [];
+    render();
+  }
+
+  load().catch((err) => toast(err.message, true));
 }
+
+/* =========================================================================
+   Log page
+   ========================================================================= */
+function renderSCIFormsLogPage(user) {
+  document.body.classList.remove('login-page');
+  const content = document.getElementById('content');
+  let centers = [];
+  let currentForms = [];
+  let statusTab = '';
+  let page = 0;
+  let pageSize = 10;
+  let sortState = { key: null, dir: 'asc' };
+  const LOG_COLS_KEY = 'ims.cols.log';
+  let hiddenCols = [];
+  try { hiddenCols = JSON.parse(safeStorageGet(LOG_COLS_KEY) || '[]'); } catch (e) { hiddenCols = []; }
+  if (!Array.isArray(hiddenCols)) hiddenCols = [];
+
+  const LOG_COLS = [
+    { key: 'date',        label: 'Date',         sortable: true,  always: true },
+    { key: 'form',        label: 'Form',         sortable: true,  always: true },
+    { key: 'centre',      label: 'Centre',       sortable: true },
+    { key: 'sewadar',     label: 'Sewadar',      sortable: true },
+    { key: 'badge',       label: 'Badge No.',    sortable: true },
+    { key: 'approval',    label: 'Approval No.', sortable: true },
+    { key: 'details',     label: 'Details',      sortable: false },
+    { key: 'destination', label: 'Destination',  sortable: true },
+    { key: 'amount',      label: 'Amount',       sortable: true, align: 'right' },
+    { key: 'file',        label: 'File',         sortable: false },
+    { key: 'status',      label: 'Status',       sortable: true },
+    { key: 'action',      label: 'Action',       sortable: false, cls: 'col-sticky', always: true },
+  ];
+
+  function visibleCols() { return LOG_COLS.filter((c) => c.always || hiddenCols.indexOf(c.key) === -1); }
+  function isHidden(key) { const c = LOG_COLS.find((x) => x.key === key); return c && !c.always && hiddenCols.indexOf(key) !== -1; }
+  function saveHidden() { safeStorageSet(LOG_COLS_KEY, JSON.stringify(hiddenCols)); }
+  function thClass(c) { return [c.cls || '', c.align === 'right' ? 'num' : ''].filter(Boolean).join(' '); }
+
+  function badge(status) {
+    if (status === 'approved') return '<span class="badge green">Approved</span>';
+    if (status === 'rejected') return '<span class="badge red">Rejected</span>';
+    return '<span class="badge amber">Pending</span>';
+  }
+  function documentLink(form) {
+    return form.document
+      ? `<a class="file-link" href="${storageFileUrl(form.document)}" target="_blank">${esc(form.documentName || 'View File')}</a>`
+      : '-';
+  }
+
+  function tabList() { return currentForms.filter((f) => !statusTab || f.status === statusTab); }
+
+  function sortVal(f, key) {
+    switch (key) {
+      case 'date': return String(f.submittedAt || '');
+      case 'form': return String(f.formType || '').toLowerCase();
+      case 'centre': return String(f.centreName || '').toLowerCase();
+      case 'sewadar': return String(f.sewadarName || '').toLowerCase();
+      case 'badge': return String(f.sewadarBadge || '').toLowerCase();
+      case 'approval': return String((f.details && f.details.approvalNo) || '').toLowerCase();
+      case 'destination': return String(f.destinationCentreName || '').toLowerCase();
+      case 'amount': return Number(String(f.amount || '').replace(/[^0-9.-]/g, '')) || 0;
+      case 'status': return String(f.status || '');
+      default: return '';
+    }
+  }
+  function sortRows(list) {
+    if (!sortState.key) return list.slice();
+    const k = sortState.key;
+    const dir = sortState.dir === 'asc' ? 1 : -1;
+    return list.slice().sort((a, b) => {
+      const va = sortVal(a, k); const vb = sortVal(b, k);
+      if (va < vb) return -1 * dir;
+      if (va > vb) return 1 * dir;
+      return 0;
+    });
+  }
+
+  function theadFlat() {
+    return '<tr>' + visibleCols().map((c) => {
+      if (!c.sortable) return '<th class="' + thClass(c) + '"><span class="th-label">' + esc(c.label) + '</span></th>';
+      const active = sortState.key === c.key;
+      const ic = active ? (sortState.dir === 'asc' ? '&#9650;' : '&#9660;') : '&#8645;';
+      return '<th class="' + thClass(c) + '"><span class="th-label" data-sort="' + c.key + '">' + esc(c.label) + '<span class="sort-ic' + (active ? ' active' : '') + '">' + ic + '</span></span></th>';
+    }).join('') + '</tr>';
+  }
+
+  function rowHtml(f) {
+    const detail = sciDetailsText(f);
+    const act = isAdmin() && f.status === 'pending'
+      ? `<button class="btn green sm" data-form-action="approve" data-id="${esc(f.id)}">Approve</button> <button class="btn red sm" data-form-action="reject" data-id="${esc(f.id)}">Reject</button>`
+      : '-';
+    const cell = {
+      date: `<td>${esc((f.submittedAt || '').slice(0, 10))}</td>`,
+      form: `<td class="wrap"><b>${esc(f.formType)}</b><br><small>${esc(f.formTitle || '')}</small></td>`,
+      centre: `<td>${esc(f.centreName)}</td>`,
+      sewadar: `<td>${esc(f.sewadarName)}</td>`,
+      badge: `<td class="mono">${esc(f.sewadarBadge)}</td>`,
+      approval: `<td>${esc((f.details && f.details.approvalNo) || '-')}</td>`,
+      details: `<td class="wrap sci-detail">${esc(detail || '-')}</td>`,
+      destination: `<td>${esc(f.destinationCentreName || '-')}</td>`,
+      amount: `<td class="num">${esc(f.amount || '-')}</td>`,
+      file: `<td>${documentLink(f)}</td>`,
+      status: `<td>${badge(f.status)}</td>`,
+      action: `<td class="col-sticky"><div class="row-actions">${act}</div></td>`
+    };
+    return `<tr data-form-id="${esc(f.id)}" title="Click to open the full form">${visibleCols().map((c) => cell[c.key]).join('')}</tr>`;
+  }
+
+  function renderTable() {
+    const host = document.getElementById('sciLogTable');
+    if (!host) return;
+    const shown = sortRows(tabList());
+    const totalPages = Math.max(1, Math.ceil(shown.length / pageSize));
+    if (page >= totalPages) page = totalPages - 1;
+    const rows = shown.slice(page * pageSize, (page + 1) * pageSize);
+    const nCols = visibleCols().length;
+    let pgHtml = '';
+    if (shown.length) {
+      pgHtml = `
+        <div class="reg-pagination">
+          <span class="pg-info">${page * pageSize + 1}-${Math.min(shown.length, (page + 1) * pageSize)} of ${shown.length}</span>
+          <button class="pg-btn" data-pg="prev"${page === 0 ? ' disabled' : ''}>&#8249; Prev</button>
+          <span class="pg-info" style="margin:0 4px">Page ${page + 1} / ${totalPages}</span>
+          <button class="pg-btn" data-pg="next"${page >= totalPages - 1 ? ' disabled' : ''}>Next &#8250;</button>
+        </div>`;
+    }
+    host.innerHTML = `
+      <table class="dt">
+        <thead>${theadFlat()}</thead>
+        <tbody>${rows.length ? rows.map(rowHtml).join('') : `<tr><td class="empty" colspan="${nCols}">No SCI forms found</td></tr>`}</tbody>
+      </table>
+      ${pgHtml}`;
+    const countEl = document.getElementById('formLogCount');
+    if (countEl) countEl.textContent = shown.length;
+
+    host.querySelectorAll('[data-sort]').forEach((el) => el.addEventListener('click', () => {
+      const k = el.dataset.sort;
+      if (sortState.key === k) sortState.dir = sortState.dir === 'asc' ? 'desc' : 'asc';
+      else { sortState.key = k; sortState.dir = 'asc'; }
+      page = 0; renderTable();
+    }));
+    host.querySelectorAll('.pg-btn').forEach((b) => b.addEventListener('click', () => {
+      if (b.disabled) return;
+      if (b.dataset.pg === 'prev') page = Math.max(0, page - 1);
+      else page = page + 1;
+      renderTable();
+    }));
+    host.onclick = (e) => {
+      if (e.target.closest('[data-form-action], a, button')) return;
+      const tr = e.target.closest('tr[data-form-id]');
+      if (!tr) return;
+      const form = currentForms.find((f) => String(f.id) === String(tr.dataset.formId));
+      if (form) openSCIFormDetail(form, applyFilter);
+    };
+    host.querySelectorAll('[data-form-action]').forEach((button) => button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        await updateFormStatus(button.dataset.id, button.dataset.formAction);
+        toast(button.dataset.formAction === 'approve' ? 'SCI form approved' : 'SCI form rejected');
+        applyFilter();
+      } catch (err) { button.disabled = false; toast(err.message, true); }
+    }));
+  }
+
+  function currentParams() {
+    const params = new URLSearchParams();
+    const type = document.getElementById('sci_log_type').value;
+    const q = document.getElementById('sci_log_q').value.trim();
+    const center = document.getElementById('sci_log_center').value;
+    if (type) params.set('formType', type);
+    if (q) params.set('q', q);
+    if (center) params.set('centreId', center);
+    return params;
+  }
+
+  async function applyFilter() {
+    const params = currentParams();
+    let forms;
+    try { forms = await fetchSCIForms(params.toString()); }
+    catch (err) { toast(err.message, true); return; }
+    currentForms = forms;
+    page = 0;
+    renderTable();
+  }
+
+  function exportCSV() {
+    const rows = sortRows(tabList());
+    const csvCell = (v) => { const s = v == null ? '' : String(v); return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const header = ['Date', 'Form', 'Title', 'Centre', 'Sewadar', 'Badge No.', 'Approval No.', 'Details', 'Destination', 'Amount', 'Status'];
+    const body = rows.map((f) => [
+      (f.submittedAt || '').slice(0, 10), f.formType, f.formTitle || '', f.centreName, f.sewadarName, f.sewadarBadge,
+      (f.details && f.details.approvalNo) || '', sciDetailsText(f) || '', f.destinationCentreName || '', f.amount || '', f.status
+    ]);
+    const csv = [header].concat(body).map((r) => r.map(csvCell).join(',')).join('\r\n');
+    const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = 'sci-forms-log.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast('Forms exported as CSV');
+  }
+
+  function printLog() {
+    const host = document.getElementById('sciLogTable');
+    if (host) {
+      const shown = sortRows(tabList());
+      host.innerHTML = '<table class="dt"><thead>' + theadFlat() + '</thead><tbody>' + (shown.length ? shown.map(rowHtml).join('') : '') + '</tbody></table>';
+    }
+    window.print();
+    renderTable();
+  }
+
+  function render() {
+    content.innerHTML = `
+      <div class="logo-banner">
+        <div>
+          <h2>SCI Forms Log</h2>
+          <p>Search, filter, and review all submitted SCI forms across centres.</p>
+        </div>
+        <div class="stat" style="min-width:150px">
+          <b id="formLogCount">0</b>
+          <span>Forms shown</span>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:14px">
+        <div class="dash-tabs" id="logTabs">
+          ${['', 'pending', 'approved', 'rejected'].map((k) => `<button class="dash-tab${statusTab === k ? ' active' : ''}" data-log-tab="${k}">${k ? k.charAt(0).toUpperCase() + k.slice(1) : 'All'}</button>`).join('')}
+        </div>
+      </div>
+
+      <div class="reg-toolbar">
+        <div class="rt-row">
+          <select id="sci_log_type" title="Filter by form"><option value="">All forms</option>${SCI_FORM_META.map((f) => `<option value="${f.code}">${f.code}</option>`).join('')}</select>
+          <input type="text" id="sci_log_q" placeholder="Search sewadar / badge / centre">
+          <select id="sci_log_center" title="Filter by centre"><option value="">All centres</option>${visibleCentres(centers).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
+          <button class="btn primary" id="sci_log_go">Search Forms</button>
+          <button class="btn" id="sci_log_reset">Reset</button>
+          <div class="rt-right">
+            <span class="rt-size"><span>Show</span><select id="pgSize"><option value="10" selected>10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select><span>Entries</span></span>
+            <div class="dropdown">
+              <button class="btn sm icon" id="btnCols" title="Show or hide columns">&#9881;</button>
+              <div class="dropdown-menu" id="colsMenu">
+                <div class="chead">Columns</div>
+                ${LOG_COLS.filter((c) => !c.always).map((c) => '<label><input type="checkbox" data-col="' + c.key + '"' + (isHidden(c.key) ? '' : ' checked') + '> ' + esc(c.label) + '</label>').join('')}
+              </div>
+            </div>
+            <div class="dropdown">
+              <button class="btn sm" id="btnExport">Export &#9662;</button>
+              <div class="dropdown-menu" id="expMenu">
+                <button type="button" id="expExcel">Export as Excel</button>
+                <button type="button" id="expCsv">Export as CSV</button>
+                <button type="button" id="expPrint">Print / PDF</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="table-wrap" id="sciLogTable"></div>
+    `;
+
+    document.getElementById('sci_log_go').addEventListener('click', applyFilter);
+    document.getElementById('sci_log_q').addEventListener('keydown', (e) => { if (e.key === 'Enter') applyFilter(); });
+    document.getElementById('sci_log_reset').addEventListener('click', () => {
+      document.getElementById('sci_log_type').value = '';
+      document.getElementById('sci_log_q').value = '';
+      document.getElementById('sci_log_center').value = '';
+      statusTab = '';
+      content.querySelectorAll('[data-log-tab]').forEach((b) => b.classList.toggle('active', b.dataset.logTab === ''));
+      applyFilter();
+    });
+    document.getElementById('pgSize').addEventListener('change', (e) => { pageSize = Number(e.target.value) || 10; page = 0; renderTable(); });
+    content.querySelectorAll('[data-log-tab]').forEach((b) => b.addEventListener('click', () => {
+      statusTab = b.dataset.logTab;
+      content.querySelectorAll('[data-log-tab]').forEach((x) => x.classList.toggle('active', x === b));
+      page = 0;
+      renderTable();
+    }));
+
+    const btCols = document.getElementById('btnCols');
+    const colsMenu = document.getElementById('colsMenu');
+    if (btCols && colsMenu) {
+      btCols.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const open = colsMenu.classList.toggle('open');
+        if (open) setTimeout(() => document.addEventListener('click', () => colsMenu.classList.remove('open'), { once: true }), 0);
+      });
+      colsMenu.addEventListener('click', (e) => e.stopPropagation());
+      colsMenu.querySelectorAll('input[data-col]').forEach((cb) => cb.addEventListener('change', () => {
+        const key = cb.dataset.col;
+        if (cb.checked) hiddenCols = hiddenCols.filter((k) => k !== key);
+        else if (hiddenCols.indexOf(key) === -1) hiddenCols.push(key);
+        saveHidden();
+        renderTable();
+      }));
+    }
+    const btExp = document.getElementById('btnExport');
+    const expMenu = document.getElementById('expMenu');
+    if (btExp && expMenu) {
+      btExp.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const open = expMenu.classList.toggle('open');
+        if (open) setTimeout(() => document.addEventListener('click', () => expMenu.classList.remove('open'), { once: true }), 0);
+      });
+      expMenu.addEventListener('click', (e) => e.stopPropagation());
+      document.getElementById('expExcel').addEventListener('click', async () => {
+        expMenu.classList.remove('open');
+        try { await downloadSCIForms(currentParams().toString()); toast('SCI forms exported to Excel'); }
+        catch (err) { toast(err.message, true); }
+      });
+      document.getElementById('expCsv').addEventListener('click', () => { expMenu.classList.remove('open'); exportCSV(); });
+      document.getElementById('expPrint').addEventListener('click', () => { expMenu.classList.remove('open'); printLog(); });
+    }
+  }
+
+  async function load() {
+    centers = await fetchCenters();
+    render();
+    applyFilter();
+  }
+
+  load().catch((err) => toast(err.message, true));
+}
+
+/* =========================================================================
+   Stock register page
+   ========================================================================= */
+function renderStockPage(user, routeParams) {
+  document.body.classList.remove('login-page');
+  const content = document.getElementById('content');
+  const state = { centers: [], items: [], stock: {}, units: {}, entries: [] };
+  let anchorId = null;
+  let selectedCenter = null;
+  let diffFilter = 'clean';
+  /* NOTE (2026-09-29): 98 'difference' entries (A != B) are dummy/test stock.
+     Hidden by default: diffFilter starts as 'clean' so only the 2,336 clean
+     entries show. Data is NOT deleted - the DB is intact. To bring the 98
+     rows back into default view, change the line above to:
+       let diffFilter = null;  */
+  let skipCurrentCentre = null;
+  let page = 0;
+  let pageSize = 10;
+  const canDeleteReg = function () { return isAdmin(); }();
+  const SCROLL_KEY = 'stock-register-scroll';
+  const paramC = routeParams.get('c');
+  const fullScope = isAdmin() || isViewer();
+
+  function scopeCenters() {
+    const rows = visibleCentres(state.centers);
+    if (fullScope) return rows;
+    const me = rows.find((c) => String(c.id) === String(user.id));
+    if (!me) return [];
+    const byParent = {};
+    rows.forEach((c) => { (byParent[c.parentId || ''] = byParent[c.parentId || ''] || []).push(c); });
+    const out = [];
+    const walk = (node) => { out.push(node); (byParent[node.id] || []).forEach(walk); };
+    walk(me);
+    return out;
+  }
+
+  function typeBadge(t) {
+    if (t === 'CENTRE') return '<span class="badge navy">CENTRE</span>';
+    if (t === 'SUB CENTRE') return '<span class="badge azure">SUB CENTRE</span>';
+    if (t === 'POINT') return '<span class="badge sky">POINT</span>';
+    return '<span class="badge green">ASO ADMIN</span>';
+  }
+
+  function conditionOf(stock, items) {
+    const cells = items.map((it) => Number(stock[it] || 0));
+    const total = cells.reduce((a, b) => a + b, 0);
+    const filled = cells.filter((v) => v > 0).length;
+    let label = 'No Stock', cls = 'red';
+    if (total > 0) {
+      const ratio = filled / items.length;
+      if (ratio >= 0.9 && total > 150) { label = 'Good'; cls = 'green'; }
+      else if (ratio >= 0.5) { label = 'Moderate'; cls = 'amber'; }
+      else { label = 'Low'; cls = 'red'; }
+    }
+    return { label, cls, total };
+  }
+
+  const diffTxt = (d) => (d > 0 ? '+' : '') + d;
+  const diffCls = (d) => d < 0 ? 'neg' : (d > 0 ? 'pos' : 'zero');
+  /* ----- Data-table engine (Phase 2) ----- */
+  const COLS = [
+    { key: 'sno',          label: 'S. No.',                            group: null,                 sortable: false, cls: 'sno', always: true },
+    { key: 'item',         label: 'Particulars',                       group: null,                 sortable: true,  always: true },
+    { key: 'unit',         label: 'Unit',                              group: null,                 sortable: true },
+    { key: 'qtyA',         label: 'Opening Balance',                   group: null,                 sortable: true,  align: 'right' },
+    { key: 'approvalDate', label: 'Date Receipt',                      group: null,                 sortable: true },
+    { key: 'verifiedAt',   label: 'Date of Opening Balance',           group: null,                 sortable: true },
+    { key: 'sciForm',      label: 'SCI Form No.',                       group: null,                 sortable: true },
+    { key: 'approvalNo',   label: 'Approval Number',                   group: 'Approval',           sortable: true },
+    { key: 'qtyB',         label: 'Physically Available Quantity (B)', group: 'Stock Verification', sortable: true,  align: 'right' },
+    { key: 'difference',   label: 'Difference (if any) (A\u2212B)',     group: 'Stock Verification', sortable: true,  align: 'right' },
+    { key: 'reason',       label: 'Reason for Difference',             group: 'Notes',              sortable: false },
+    { key: 'remarks',      label: 'Remarks',                           group: 'Notes',              sortable: false },
+    { key: 'pageNo',       label: 'Stock Register Page No.',           group: 'Notes',              sortable: true }
+  ]
+    .concat([{ key: 'actions', label: 'Actions', group: null, sortable: false, cls: 'col-sticky', always: true }]);
+  const COLS_KEY = 'ims.cols.stock.v9';
+  let hiddenCols = [];
+  const savedCols = safeStorageGet(COLS_KEY);
+  if (savedCols !== null) {
+    try { hiddenCols = JSON.parse(savedCols || '[]'); } catch (e) { hiddenCols = []; }
+    if (!Array.isArray(hiddenCols)) hiddenCols = [];
+  } else {
+    hiddenCols = [];
+  }
+  let sortState = { key: null, dir: 'asc' };
+
+  function visibleCols() { return COLS.filter((c) => c.always || hiddenCols.indexOf(c.key) === -1); }
+  function isHidden(key) { const c = COLS.find((x) => x.key === key); return c && !c.always && hiddenCols.indexOf(key) !== -1; }
+  function saveHidden() { safeStorageSet(COLS_KEY, JSON.stringify(hiddenCols)); }
+
+  function sortVal(en, key) {
+    switch (key) {
+      case 'centre': return String(centerName(en.centreId)).toLowerCase();
+      case 'item': return String(en.item || '').toLowerCase();
+      case 'unit': return String(en.unit || unitOf(en.centreId, en.item) || '').toLowerCase();
+      case 'approvalNo': return String(en.approvalNo || '').toLowerCase();
+      case 'approvalDate': return en.approvalDate ? String(en.approvalDate) : '';
+      case 'verifiedAt': return en.verifiedAt ? String(en.verifiedAt) : '';
+      case 'sciForm': return String((en.sciData && en.sciData.formType) || (en.sciFormId ? 'SCI' : '')).toUpperCase();
+      case 'qtyA': return Number(en.qtyA) || 0;
+      case 'qtyB': return Number(en.qtyB) || 0;
+      case 'difference': return Number(en.difference) || 0;
+      case 'reason': return String(en.reason || '').toLowerCase();
+      case 'remarks': return String(en.remarks || '').toLowerCase();
+      case 'pageNo': return String(en.pageNo || '').toLowerCase();
+      default:
+        return '';
+    }
+  }
+  function sortRows(list) {
+    if (!sortState.key) return list.slice().reverse();
+    const k = sortState.key;
+    const dir = sortState.dir === 'asc' ? 1 : -1;
+    return list.slice().sort((a, b) => {
+      const va = sortVal(a, k); const vb = sortVal(b, k);
+      if (va < vb) return -1 * dir;
+      if (va > vb) return 1 * dir;
+      return 0;
+    });
+  }
+
+  function thClass(c) { return [c.cls || '', c.align === 'right' ? 'num' : ''].filter(Boolean).join(' '); }
+  function sortHead(c) {
+    if (!c.sortable) return '<span class="th-label">' + esc(c.label) + '</span>';
+    const active = sortState.key === c.key;
+    const ic = active ? (sortState.dir === 'asc' ? '&#9650;' : '&#9660;') : '&#8645;';
+    return '<span class="th-label" data-sort="' + c.key + '">' + esc(c.label) + '<span class="sort-ic' + (active ? ' active' : '') + '">' + ic + '</span></span>';
+  }
+  function groupSpans() {
+    const v = visibleCols();
+    const spans = [];
+    let i = 0;
+    while (i < v.length) {
+      const g = v[i].group;
+      if (g == null) { spans.push({ type: 'solo', col: v[i] }); i++; continue; }
+      let j = i;
+      while (j < v.length && v[j].group === g) j++;
+      spans.push({ type: 'group', label: g, cols: v.slice(i, j) });
+      i = j;
+    }
+    return spans;
+  }
+  function theadHtml() {
+    const spans = groupSpans();
+    const grp = spans.map((s) => s.type === 'solo'
+      ? '<th rowspan="2" class="' + thClass(s.col) + '">' + sortHead(s.col) + '</th>'
+      : '<th class="grp" colspan="' + s.cols.length + '">' + esc(s.label) + '</th>').join('');
+    const sub = spans.map((s) => s.type === 'group'
+      ? s.cols.map((c) => '<th class="' + thClass(c) + '">' + sortHead(c) + '</th>').join('')
+      : '').join('');
+    return '<tr class="grp-row">' + grp + '</tr><tr class="sub-row">' + sub + '</tr>';
+  }
+  function tbodyHtml(rows, pg) {
+    if (!rows.length) return '<tr><td class="empty" colspan="' + visibleCols().length + '">No verification entries yet - click "New Entry" to log the first physical count.</td></tr>';
+    return rows.map((en, i) => renderRegRow(en, pg * pageSize + i + 1)).join('');
+  }
+
+
+  async function load() {
+    const [centers, stockData, entries] = await Promise.all([fetchCenters(), fetchStock(), fetchStockRegister()]);
+    state.centers = centers;
+    state.items = stockData.items;
+    state.stock = stockData.stock;
+    state.units = stockData.unit;
+    state.entries = entries;
+    render();
+  }
+
+  function scopeIds() {
+    if (fullScope) return new Set(state.centers.map((c) => String(c.id)));
+    const byP = {};
+    state.centers.forEach((c) => { (byP[c.parentId || ''] = byP[c.parentId || ''] || []).push(c); });
+    const me = state.centers.find((c) => String(c.id) === String(user.id));
+    const out = [];
+    const w = (n) => { out.push(n); (byP[n.id] || []).forEach(w); };
+    if (me) w(me);
+    return new Set(out.map((c) => String(c.id)));
+  }
+
+  function summary(ids) {
+    let totalQty = 0, noStock = 0;
+    state.centers.forEach((c) => {
+      if (!ids.has(String(c.id))) return;
+      const s = state.stock[c.id] || {};
+      const t = Object.keys(s).reduce((a, k) => a + (Number(s[k]) || 0), 0);
+      totalQty += t;
+      if (t === 0) noStock++;
+    });
+    const scoped = state.entries.filter((en) => ids.has(String(en.centreId)));
+    return { items: state.items.length, qty: totalQty, noStock, entries: scoped.length, diff: scoped.filter((en) => Number(en.difference) !== 0).length };
+  }
+
+  function render() {
+    const ids = scopeIds();
+    const scopedEntries = state.entries.filter((en) => ids.has(String(en.centreId)));
+    const centreScope = skipCurrentCentre ? scopedEntries.filter((en) => String(en.centreId) === String(skipCurrentCentre)) : scopedEntries;
+    const diffMode = diffFilter === 'diff' ? true : (diffFilter === 'clean' ? false : null);
+    const shown = diffMode == null ? centreScope : centreScope.filter((en) => diffMode ? Number(en.difference) !== 0 : Number(en.difference) === 0);
+    const totalPages = Math.max(1, Math.ceil(shown.length / pageSize));
+    if (page >= totalPages) page = totalPages - 1;
+    const pageRows = sortRows(shown).slice(page * pageSize, (page + 1) * pageSize);
+    const centreSel = skipCurrentCentre ? scopeCenters().find((x) => String(x.id) === String(skipCurrentCentre)) : null;
+
+    function pgNumbers() {
+      const win = [];
+      for (let p = 0; p < totalPages; p++) {
+        if (totalPages <= 7 || p === 0 || p === totalPages - 1 || Math.abs(p - page) <= 1) win.push(p);
+        else if (win[win.length - 1] !== -1) win.push(-1);
+      }
+      return win;
+    }
+    const pgLinks = pgNumbers();
+    let pgHtml = '';
+    if (shown.length) {
+      pgHtml = `
+        <div class="reg-pagination">
+          <span class="pg-info">${page * pageSize + 1} - ${Math.min(shown.length, (page + 1) * pageSize)} of ${shown.length}</span>
+          <button class="pg-btn" data-pg="prev"${page === 0 ? ' disabled' : ''}>Prev</button>
+          ${pgLinks.map((n) => n === -1 ? '<span class="pg-btn" style="border:none;background:none;cursor:default">...</span>' : `<button class="pg-btn${n === page ? ' active' : ''}" data-pg="${n}">${n + 1}</button>`).join('')}
+          <button class="pg-btn" data-pg="next"${page >= totalPages - 1 ? ' disabled' : ''}>Next</button>
+        </div>`;
+    }
+
+    content.innerHTML = `
+      <div class="logo-banner">
+        <div>
+          <h2>Stock Register</h2>
+          <p>${isAdmin() ? 'Physical-stock verification ledger for every centre - log each verified count, spot any difference from the book figure, and adjust stock when needed.' : 'Verification ledger for your centre + allocated sub centres & points - log each verified count and spot differences from the book figure.'}</p>
+        </div>
+        <div class="sr-actions">
+          <button class="btn primary" id="btnNew" title="Enter a new stock entry">+ New Entry</button>
+        </div>
+      </div>
+      <div class="reg-toolbar">
+        <div class="rt-row">
+          <select id="regCentre" title="Filter the register to one centre"></select>
+          <button class="btn sm" id="btnSearchStock" title="Find which centres hold an item and how much">Search Stock</button>
+          <button class="btn sm" id="btnClear" title="Clear all filters">Clear All</button>
+          <div class="rt-right">
+            <span class="rt-size"><span>Show</span><select id="pgSize" title="Rows per page"><option value="5">5</option><option value="10" selected>10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select><span>Entries</span></span>
+            <span class="rt-count">${shown.length} records</span>
+                        <div class="dropdown">
+              <button class="btn sm icon" id="btnCols" title="Show or hide columns">&#9881;</button>
+              <div class="dropdown-menu" id="colsMenu">
+                <div class="chead">Columns</div>
+                ${COLS.filter((c) => !c.always).map((c) => '<label><input type="checkbox" data-col="' + c.key + '"' + (isHidden(c.key) ? '' : ' checked') + '> ' + esc(c.label) + '</label>').join('')}
+              </div>
+            </div>
+            <div class="dropdown">
+              <button class="btn sm" id="btnExport" title="Export or print the register">Export &#9662;</button>
+              <div class="dropdown-menu" id="expMenu">
+                <button type="button" id="expCsv">Export as CSV</button>
+                <button type="button" id="expPrint">Print / PDF</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      ${(centreSel) ? `<div class="reg-pills">
+        ${`<span class="reg-pill">Centre : ${esc(centreSel.name)}<button data-clearf="centre" title="Remove filter">x</button></span>`}
+      </div>` : ''}
+      <!-- DIFF PILL COMMENTED OUT: filter locked to "No difference" (see code note near diffFilter default). 
+           ${diffFilter != null ? `<span class="reg-pill">Filter : No difference</span>` : ''} -->
+      <div class="table-wrap">
+                <table class="stock-table reg-table dt">
+          <thead>${theadHtml()}</thead>
+          <tbody>${tbodyHtml(pageRows, page)}</tbody>
+        </table>
+      </div>
+      ${pgHtml}
+      <p style="margin-top:12px;color:var(--muted);font-size:12px">${shown.length} of ${centreScope.length} entries in scope${skipCurrentCentre ? ' - filtered to one centre' : ''}${diffFilter ? ' - filtered by difference' : ''}. The Difference column is computed automatically as (A - B); use <b>Apply</b> to write the physically counted quantity back into the book figure.</p>
+    `;
+
+    bindSearch();
+    content.querySelector('#btnNew').addEventListener('click', () => openRegisterModal(null));
+    const btCols = content.querySelector('#btnCols');
+    const colsMenu = content.querySelector('#colsMenu');
+    if (btCols && colsMenu) {
+      btCols.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const open = colsMenu.classList.toggle('open');
+        if (open) setTimeout(() => document.addEventListener('click', () => colsMenu.classList.remove('open'), { once: true }), 0);
+      });
+      colsMenu.addEventListener('click', (e) => e.stopPropagation());
+      colsMenu.querySelectorAll('input[data-col]').forEach((cb) => cb.addEventListener('change', () => {
+        const key = cb.dataset.col;
+        if (cb.checked) hiddenCols = hiddenCols.filter((k) => k !== key);
+        else if (hiddenCols.indexOf(key) === -1) hiddenCols.push(key);
+        saveHidden();
+        render();
+      }));
+    }
+    const btExp = content.querySelector('#btnExport');
+    const expMenu = content.querySelector('#expMenu');
+    if (btExp && expMenu) {
+      btExp.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const open = expMenu.classList.toggle('open');
+        if (open) setTimeout(() => document.addEventListener('click', () => expMenu.classList.remove('open'), { once: true }), 0);
+      });
+      expMenu.addEventListener('click', (e) => e.stopPropagation());
+      content.querySelector('#expCsv').addEventListener('click', () => { expMenu.classList.remove('open'); exportStock(); });
+      content.querySelector('#expPrint').addEventListener('click', () => { expMenu.classList.remove('open'); printStock(); });
+    }
+    content.querySelectorAll('[data-sort]').forEach((el) => el.addEventListener('click', () => {
+      const k = el.dataset.sort;
+      if (sortState.key === k) sortState.dir = sortState.dir === 'asc' ? 'desc' : 'asc';
+      else { sortState.key = k; sortState.dir = 'asc'; }
+      page = 0;
+      render();
+    }));
+    content.querySelectorAll('.reg-filter').forEach((b) => b.addEventListener('click', () => {
+      diffFilter = 'clean';
+      page = 0;
+      render();
+    }));
+    content.querySelectorAll('[data-clearf]').forEach((b) => b.addEventListener('click', () => {
+      if (b.dataset.clearf === 'centre') skipCurrentCentre = null;
+      page = 0;
+      render();
+    }));
+    const btnSearchStock = content.querySelector('#btnSearchStock');
+    if (btnSearchStock) btnSearchStock.addEventListener('click', () => openStockSearch());
+    const btnClear = content.querySelector('#btnClear');
+    if (btnClear) btnClear.addEventListener('click', () => { skipCurrentCentre = null; page = 0; render(); });
+    const pgSize = content.querySelector('#pgSize');
+    if (pgSize) pgSize.addEventListener('change', () => { pageSize = Number(pgSize.value) || 10; page = 0; render(); });
+    content.querySelectorAll('.pg-btn').forEach((b) => b.addEventListener('click', () => {
+      if (b.disabled) return;
+      if (b.dataset.pg === 'prev') page = Math.max(0, page - 1);
+      else if (b.dataset.pg === 'next') page = Math.min(totalPages - 1, page + 1);
+      else page = Number(b.dataset.pg);
+      render();
+    }));
+    const wrap = content.querySelector('.table-wrap');
+    const saved = sessionStorage.getItem(SCROLL_KEY);
+    if (wrap && saved) {
+      try { const p = JSON.parse(saved); wrap.scrollLeft = p.left || 0; wrap.scrollTop = p.top || 0; } catch (e) {}
+    }
+  }
+
+  function bindSearch() {
+    const sel = content.querySelector('#regCentre');
+    if (!sel) return;
+    const counts = {};
+    state.entries.forEach((en) => { counts[String(en.centreId)] = (counts[String(en.centreId)] || 0) + 1; });
+    const list = scopeCenters().slice();
+    const byParent = {};
+    list.forEach((c) => { (byParent[c.parentId || ''] = byParent[c.parentId || ''] || []).push(c); });
+    (byParent[''] || []).sort((a,b)=>a.name.localeCompare(b.name));
+    Object.values(byParent).forEach(arr => arr.sort((a,b)=>a.name.localeCompare(b.name)));
+    const opts = ['<option value="">All Centres (all entries)</option>'];
+    const walk = (node, depth=0) => {
+      const prefix = depth>0 ? ' '.repeat(depth*2)+'- ' : '';
+      const cnt = counts[String(node.id)]||0;
+      opts.push(`<option value="${esc(node.id)}">${esc(prefix+node.name)}${cnt ? ` (${cnt})` : ''}</option>`);
+      (byParent[node.id]||[]).forEach(n=>walk(n,depth+1));
+    };
+    (byParent['']||[]).forEach(n=>walk(n,0));
+    sel.innerHTML = opts.join('');
+    if (skipCurrentCentre) sel.value = String(skipCurrentCentre);
+    sel.addEventListener('change', () => {
+      skipCurrentCentre = sel.value ? sel.value : null;
+      page = 0;
+      render();
+    });
+  }
+
+  function openStockSearch() {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal" style="width:min(680px,94vw);max-width:none">
+        <div class="modal-head">
+          <div>
+            <h3>Search Stock</h3>
+            <p class="hint">Type an item name to see which centres hold it and how much. Click a result to filter the register to that centre.</p>
+          </div>
+          <button class="btn sm" id="ssClose">Close</button>
+        </div>
+        <div class="modal-body">
+          <input id="ssInput" class="cs-input" type="text" placeholder="Search by item name..." autocomplete="off" style="font-size:14px">
+          <div id="ssResults" style="margin-top:12px;max-height:52vh;overflow:auto"></div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    setTimeout(() => { try { overlay.querySelector('#ssInput').focus(); } catch (e) {} }, 80);
+
+    const input = overlay.querySelector('#ssInput');
+    const listEl = overlay.querySelector('#ssResults');
+    const close = () => { document.body.removeChild(overlay); document.removeEventListener('keydown', escClose, true); };
+    const escClose = (e) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', escClose, true);
+    overlay.querySelector('#ssClose').addEventListener('click', close);
+    overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(); });
+
+    const byId = {};
+    state.centers.forEach((c) => { byId[String(c.id)] = c; });
+
+    function renderResults() {
+      const q = input.value.trim().toLowerCase();
+      if (q.length < 2) {
+        listEl.innerHTML = '<div class="card hint" style="padding:16px;text-align:center">Type at least 2 letters of an item name to search.</div>';
+        return;
+      }
+      const ids = scopeIds();
+      const rows = [];
+      ids.forEach((cid) => {
+        const s = state.stock[cid] || {};
+        Object.keys(s).forEach((item) => {
+          const qty = Number(s[item]) || 0;
+          if (qty > 0 && String(item).toLowerCase().indexOf(q) !== -1) rows.push({ cid, item, qty, unit: unitOf(cid, item) });
+        });
+      });
+      rows.sort((a, b) => String(a.item).localeCompare(String(b.item)) || String((byId[a.cid] || {}).name || '').localeCompare(String((byId[b.cid] || {}).name || '')) || b.qty - a.qty);
+      if (!rows.length) {
+        listEl.innerHTML = '<div class="card hint" style="padding:16px;text-align:center">No centre in your scope currently holds a matching item.</div>';
+        return;
+      }
+      const total = rows.reduce((a, r) => a + r.qty, 0);
+      const shown = rows.slice(0, 200);
+      listEl.innerHTML = `
+        <div class="hint" style="margin:0 0 10px">${rows.length} matching stock row${rows.length === 1 ? '' : 's'} - total ${total} unit${total === 1 ? '' : 's'}</div>
+        ${shown.map((r) => {
+          const c = byId[r.cid];
+          const nm = c ? c.name : r.cid;
+          return `<div class="item-row" data-cid="${esc(r.cid)}" title="Filter the register to ${esc(nm)}" style="cursor:pointer">
+            <div style="flex:1;min-width:0">
+              <b>${esc(r.item)}</b>
+              <div class="meta">${c ? typeBadge(c.type) + ' ' : ''}${esc(nm)}</div>
+            </div>
+            <div style="font-weight:700;white-space:nowrap">${r.qty}${r.unit ? ' ' + esc(r.unit) : ''}</div>
+          </div>`;
+        }).join('')}
+        ${rows.length > 200 ? '<div class="hint" style="padding:4px 2px">Showing first 200 matches - refine the search to narrow results.</div>' : ''}`;
+    }
+
+    input.addEventListener('input', renderResults);
+    listEl.addEventListener('click', (e) => {
+      const row = e.target.closest('.item-row');
+      if (!row || !row.dataset.cid) return;
+      skipCurrentCentre = row.dataset.cid;
+      page = 0;
+      close();
+      render();
+    });
+    renderResults();
+  }
+
+  content.addEventListener('scroll', () => {
+    const wrap = content.querySelector('.table-wrap');
+    if (!wrap) return;
+    sessionStorage.setItem(SCROLL_KEY, JSON.stringify({ top: wrap.scrollTop, left: wrap.scrollLeft }));
+  }, true);
+
+  function unitOf(cid, item) {
+    return (state.units[cid] && state.units[cid][item]) || '';
+  }
+
+  function renderRegRow(en, sno) {
+    const d = Number(en.difference);
+    const fmtDate = (s) => { if (!s) return '-'; const dt = new Date(s + (s.length === 10 ? 'T00:00:00' : '')); if (isNaN(dt)) return s; return dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }); };
+    const centre = centerName(en.centreId);
+    const unit = esc(en.unit || unitOf(en.centreId, en.item));
+    const sciFormNo = String((en.sciData && en.sciData.formType) || (en.sciFormId ? 'SCI' : ''));
+    const cell = {
+      sno: `<td class="sno">${sno}</td>`,
+      centre: `<td class="centre stick-1"><b>${esc(centre)}</b></td>`,
+      item: `<td>${esc(en.item)}</td>`,
+      unit: `<td>${unit || '-'}</td>`,
+      approvalNo: `<td>${esc(en.approvalNo || '-')}</td>`,
+      approvalDate: `<td>${fmtDate(en.approvalDate)}</td>`,
+      verifiedAt: `<td>${fmtDate(en.verifiedAt)}</td>`,
+      sciForm: `<td>${sciFormNo ? esc(sciFormNo) : '-'}</td>`,
+      qtyA: `<td class="num">${Number(en.qtyA)}</td>`,
+      qtyB: `<td class="num">${Number(en.qtyB)}</td>`,
+      difference: `<td class="diff num ${diffCls(d)}">${diffTxt(d)}</td>`,
+      reason: `<td class="wrap">${esc(en.reason || '-')}</td>`,
+      remarks: `<td class="wrap">${esc(en.remarks || '-')}</td>`,
+      pageNo: `<td>${esc(en.pageNo || '-')}</td>`,
+      actions: `<td class="col-sticky"><div class="row-actions">
+          <button class="btn sm" data-reg="edit" data-id="${en.id}" title="Edit this entry">Edit</button>
+          ${d !== 0 ? `<button class="btn sm" data-reg="apply" data-id="${en.id}" title="Write the physically counted quantity (B) into the book">Apply</button>` : ''}
+          ${canDeleteReg ? `<button class="btn red sm" data-reg="del" data-id="${en.id}" title="Delete this entry">&times;</button>` : ''}
+        </div></td>`
+    };
+    return `<tr data-id="${en.id}">${visibleCols().map((c) => cell[c.key]).join('')}</tr>`;
+  }
+
+  function centerName(id) {
+    const c = state.centers.find((x) => x.id === id);
+    return c ? c.name : id;
+  }
+
+  function openRegisterModal(entry) {
+    const scoped = scopeCenters();
+    const sciFormType = String((entry && entry.sciData && entry.sciData.formType) || '');
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal" style="width:min(760px,96vw);max-width:none;padding:16px 18px 14px;max-height:none;overflow:visible">
+        <div class="modal-head" style="padding-bottom:8px">
+          <div>
+            <h3>${entry ? 'Edit Stock Entry' : 'New Stock Entry'}</h3>
+            <p class="hint">${entry ? 'Update this row of the stock register.' : 'Enter stock details; Difference is calculated in the register.'}</p>
+          </div>
+          <button class="btn sm" id="rmCancel">Close</button>
+        </div>
+        <div class="modal-body" style="padding-top:10px">
+          <div class="modal-grid" style="gap:8px 12px">
+            <div class="field">
+              <label>Satsang Place (Centre) *</label>
+              <select id="rm_centre">${scoped.map((c) => `<option value="${c.id}"${entry && Number(entry.centreId) === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+            </div>
+            <div class="field">
+              <label>Name of Item *</label>
+              <select id="rm_item">${state.items.map((it) => `<option value="${esc(it)}"${entry && entry.item === it ? ' selected' : ''}>${esc(it)}</option>`).join('') || '<option value="">(no items yet)</option>'}</select>
+            </div>
+            <div class="field"><label>SCI Form No. <span style="color:var(--red)">*</span></label><select id="rm_sciFormType" required><option value=""${sciFormType ? '' : ' selected'}>Select SCI form</option><option value="SCI15"${sciFormType === 'SCI15' ? ' selected' : ''}>SCI15</option><option value="SCI43"${sciFormType === 'SCI43' ? ' selected' : ''}>SCI43</option><option value="SCI34"${sciFormType === 'SCI34' ? ' selected' : ''}>SCI34</option><option value="SCI76"${sciFormType === 'SCI76' ? ' selected' : ''}>SCI76</option><option value="SCI53"${sciFormType === 'SCI53' ? ' selected' : ''}>SCI53</option><option value="SCI45"${sciFormType === 'SCI45' ? ' selected' : ''}>SCI45</option></select></div>
+            <div class="field"><label for="rm_unit">Unit <span style="color:var(--red)">*</span></label>${unitSelectHtml(entry ? entry.unit || unitOf(entry.centreId, entry.item) : '', 'rm_unit', 'required')}</div>
+            <div class="field"><label>Approval Number</label><input id="rm_appr" placeholder="e.g. ARD/2026/001" value="${esc(entry ? entry.approvalNo || '' : '')}"></div>
+            <div class="field"><label>Approval Date</label><input type="date" id="rm_adate" value="${esc(entry && entry.approvalDate ? entry.approvalDate.slice(0, 10) : new Date().toISOString().slice(0, 10))}"></div>
+            <div class="field"><label>Stock Register Page No.</label><input id="rm_page" placeholder="e.g. 12" value="${esc(entry ? entry.pageNo || '' : '')}"></div>
+            <div class="field"><label>Quantity Received</label><input type="number" id="rm_qtyB" min="0" value="${entry ? Number(entry.qtyB) : 0}"></div>
+            <div class="field"><label>Quantity as per Stock Register (A)</label><input type="number" id="rm_qtyA" min="0" value="${entry ? Number(entry.qtyA) : 0}"${isReadOnly() ? ' readonly' : ''}></div>
+            <div class="field"><label>Remarks (Optional)</label><input id="rm_remarks" placeholder="Any remarks" value="${esc(entry ? entry.remarks || '' : '')}"></div>
+          </div>
+        </div>
+        <div class="m-actions" style="margin-top:10px;padding-top:10px">
+          <button class="btn" id="rmCancel2">Cancel</button>
+          <button class="btn primary" id="rmSave">${entry ? 'Save Changes' : 'Add Entry'}</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+
+    const n = (id) => overlay.querySelector('#' + id);
+    const escTe = (id) => () => { try { return n(id).value.trim(); } catch (e) { return ''; } };
+    const close = () => { document.body.removeChild(overlay); document.removeEventListener('keydown', escClose, true); };
+    const escClose = (e) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', escClose, true);
+
+    let qtyAEdited = false;
+    const syncA = () => {
+      const cid = n('rm_centre').value; const it = n('rm_item').value;
+      const cur = Number(state.stock[cid] ? state.stock[cid][it] || 0 : 0);
+      if (!qtyAEdited) n('rm_qtyA').value = entry ? Number(entry.qtyA) : cur;
+      n('rm_unit').value = entry ? (entry.unit || unitOf(entry.centreId, entry.item)) : unitOf(cid, it);
+    };
+    n('rm_centre').addEventListener('change', () => { if (!entry) syncA(); });
+    n('rm_item').addEventListener('change', () => { if (!entry) syncA(); });
+    n('rm_qtyA').addEventListener('input', () => { qtyAEdited = true; });
+
+    const close2 = () => { const b = n('rmCancel2'); if (b) b.addEventListener('click', close); };
+    n('rmCancel').addEventListener('click', close);
+    n('rmCancel2').addEventListener('click', close);
+    overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(); });
+    void close2;
+
+    n('rmSave').addEventListener('click', async () => {
+      const cid = n('rm_centre').value;
+      const it = n('rm_item').value;
+      const selectedSciForm = n('rm_sciFormType').value;
+      const unit = escTe('rm_unit')();
+      const approvalNo = escTe('rm_appr')();
+      const approvalDate = n('rm_adate').value || null;
+      if (!cid) return toast('Please select a centre', true);
+      if (!it) return toast('Please select an item', true);
+      if (!selectedSciForm) return toast('Please select SCI form', true);
+      if (!unit) return toast('Please select unit', true);
+      if (!approvalNo) return toast('Please enter approval number', true);
+      if (!approvalDate) return toast('Please select approval date', true);
+      const qtyB = Math.max(0, Number(n('rm_qtyB').value) || 0);
+      const qtyA = Math.max(0, Number(n('rm_qtyA').value) || 0);
+      const fields = {
+        centreId: cid,
+        item: it,
+        pageNo: escTe('rm_page')(),
+        approvalNo,
+        approvalDate,
+        qtyA,
+        qtyB,
+        unit,
+        reason: entry ? entry.reason || '' : '',
+        remarks: escTe('rm_remarks')(),
+        sciFormId: null,
+        sciData: { formType: selectedSciForm }
+      };
+      n('rmSave').disabled = true;
+      try {
+        if (entry) await updateStockRegisterEntry(entry.id, fields);
+        else await createStockRegisterEntry(fields);
+        let applied = false;
+        try {
+          await updateStock(cid, { [it]: qtyB }, { [it]: fields.unit });
+          applied = true;
+        } catch (err) { toast('Stock update failed: ' + err.message, true); }
+        toast(applied ? 'Entry saved and centre stock updated to ' + qtyB : (entry ? 'Entry saved but stock not updated' : 'Stock entry added but stock not updated'));
+        close();
+        load();
+      } catch (err) { n('rmSave').disabled = false; toast(err.message, true); }
+    });
+    setTimeout(() => { try { (entry ? n('rm_qtyB') : n('rm_centre')).focus(); } catch (e) {} }, 80);
+    syncA();
+  }
+
+  content.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-reg]');
+    if (!btn) return;
+    const id = Number(btn.dataset.id);
+    const en = state.entries.find((x) => Number(x.id) === id);
+    if (!en) return;
+    if (btn.dataset.reg === 'edit') { openRegisterModal(en); return; }
+    if (btn.dataset.reg === 'del' && canDeleteReg) {
+      if (!confirm('Delete this verification entry for ' + centerName(en.centreId) + ' - ' + en.item + '?')) return;
+      deleteStockRegisterEntry(id).then(() => { toast('Entry deleted'); load(); }).catch((err) => toast(err.message, true));
+      return;
+    }
+    if (btn.dataset.reg === 'apply') {
+      if (!confirm('Set the book figure for ' + centerName(en.centreId) + ' - ' + en.item + ' to the physically counted quantity ' + en.qtyB + '?')) return;
+      btn.disabled = true;
+      updateStock(en.centreId, { [en.item]: Number(en.qtyB) }, { [en.item]: en.unit || unitOf(en.centreId, en.item) }).then(() => { toast('Book figure updated to ' + en.qtyB); load(); }).catch((err) => { btn.disabled = false; toast(err.message, true); });
+    }
+  });
+
+  function exportStock() {
+    try {
+      const csvCell = (v) => {
+        const s = v == null ? '' : String(v);
+        return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      };
+      const ids = scopeIds();
+      const fmtDate = (s) => { if (!s) return ''; const dt = new Date(s + (s.length === 10 ? 'T00:00:00' : '')); return isNaN(dt) ? s : dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }); };
+      const cols = visibleCols().filter((c) => c.key !== 'actions');
+      const val = (en, key, i) => {
+        if (key === 'sno') return i + 1;
+        if (key === 'item') return en.item || '';
+        if (key === 'unit') return en.unit || unitOf(en.centreId, en.item) || '';
+        if (key === 'qtyA') return Number(en.qtyA);
+        if (key === 'approvalDate') return fmtDate(en.approvalDate);
+        if (key === 'verifiedAt') return fmtDate(en.verifiedAt);
+        if (key === 'sciForm') return String((en.sciData && en.sciData.formType) || (en.sciFormId ? 'SCI' : ''));
+        if (key === 'approvalNo') return en.approvalNo || '';
+        if (key === 'qtyB') return Number(en.qtyB);
+        if (key === 'difference') return Number(en.difference);
+        if (key === 'reason') return en.reason || '';
+        if (key === 'remarks') return en.remarks || '';
+        if (key === 'pageNo') return en.pageNo || '';
+        return '';
+      };
+      const source = state.entries
+        .filter((en) => ids.has(String(en.centreId)))
+        .filter((en) => (skipCurrentCentre ? String(en.centreId) === String(skipCurrentCentre) : true))
+        .filter((en) => (diffFilter === 'diff' ? Number(en.difference) !== 0 : (diffFilter === 'clean' ? Number(en.difference) === 0 : true)));
+      const rows = source.map((en, i) => cols.map((c) => val(en, c.key, i)));
+      const header = cols.map((c) => c.label);
+      const csv = [header.map((h) => csvCell(h)).join(',')].concat(rows.map((r) => r.map(csvCell).join(','))).join('\r\n');
+      const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'stock-verification-register.csv';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      toast('Register exported as CSV');
+    } catch (err) {
+      toast('Export failed: ' + (err.message || err), true);
+    }
+  }
+
+  function printStock() {
+    try {
+      const ids = scopeIds();
+      const allShown = state.entries
+        .filter((en) => ids.has(String(en.centreId)))
+        .filter((en) => (skipCurrentCentre ? String(en.centreId) === String(skipCurrentCentre) : true))
+        .filter((en) => (diffFilter === 'diff' ? Number(en.difference) !== 0 : (diffFilter === 'clean' ? Number(en.difference) === 0 : true)));
+      const tbody = content.querySelector('.reg-table tbody');
+      if (tbody && allShown.length) {
+        const rows = [...allShown].reverse().map((en, i) => renderRegRow(en, i + 1)).join('');
+        tbody.innerHTML = rows;
+      }
+      window.print();
+    } catch (err) {
+      toast('Print failed: ' + (err.message || err), true);
+    }
+  }
+
+  load().catch((err) => toast(err.message, true));
+}
+
+/* =========================================================================
+   Masters page - item master (auto codes) + document master (GRN, uploads)
+   ========================================================================= */
+function renderMastersPage(user, focus) {
+  document.body.classList.remove('login-page');
+  const content = document.getElementById('content');
+  const view = focus === 'doc' ? 'doc' : focus === 'centre' ? 'centre' : 'item';
+  content.innerHTML = `
+    <div class="logo-banner">
+      <div>
+        <h2>Inventory Masters</h2>
+        <p>Centre master (create Satsang places), item catalogue with auto-generated codes, and document master for GRN &amp; SCI form Word files.</p>
+      </div>
+      ${view === 'item' ? `<div class="sr-actions">
+        <div class="dropdown">
+          <button class="btn sm" id="maExport" title="Export or print the item catalogue">Export &#9662;</button>
+          <div class="dropdown-menu" id="maExpMenu">
+            <button type="button" id="maExpCsv">Export as CSV</button>
+            <button type="button" id="maExpPrint">Print / PDF</button>
+          </div>
+        </div>
+        <button class="btn primary" id="maAddItem" title="Add a new stock item">+ Add Item</button>
+      </div>` : ''}
+    </div>
+    <div class="masters-grid" id="maGrid">
+      <div id="maPanel-centre">
+        <div class="reg-toolbar">
+          <div class="rt-row">
+            <span class="ma-badge item">Centre Master</span>
+            <div class="rt-right"><span class="rt-count" id="maCentreCount"></span><button class="btn primary sm" id="maAddCentre" title="Add a sub centre or point">${isCentreLogin(user) ? '+ Add Sub Centre / Point' : '+ Add Centre'}</button></div>
+          </div>
+          <div class="rt-row">
+            <input id="maCentreSearch" type="text" placeholder="Search centres..." autocomplete="off">
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="ma-tbl dt">
+            <thead id="maCentreHead"></thead>
+            <tbody id="maCentreList"></tbody>
+          </table>
+        </div>
+      </div>
+      <div id="maPanel-item">
+        <div class="reg-toolbar">
+          <div class="rt-row">
+            <input id="maSearch" type="text" placeholder="Search items by name, code, category or brand..." autocomplete="off">
+            <select id="maLetter" class="ma-letter" title="Filter items by the first letter of their name"><option value="">All letters</option></select>
+            <button class="btn sm" id="maClear" title="Clear all filters">Clear All</button>
+            <div class="rt-right">
+              <span class="rt-size"><span>Show</span><select id="maPgSize" title="Rows per page"><option value="25">25</option><option value="50" selected>50</option><option value="100">100</option></select><span>Entries</span></span>
+              <span class="rt-count" id="maCount"></span>
+            </div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="ma-tbl dt">
+            <thead id="maItemHead"></thead>
+            <tbody id="maItemList"></tbody>
+          </table>
+        </div>
+        <div class="reg-pagination" id="maPagination"></div>
+      </div>
+      <div id="maPanel-doc" style="display:none">
+        <div class="reg-toolbar">
+          <div class="rt-row">
+            <span class="ma-badge doc">Document Master</span>
+            <span class="ma-sub">Upload Word (.docx) files &amp; document numbers are generated automatically</span>
+            <div class="rt-right"><span class="rt-count" id="maDocCount"></span><button class="btn primary sm" id="maAddDoc" title="Add a new document type">+ Add Document</button></div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="ma-tbl dt">
+            <thead id="maDocHead"></thead>
+            <tbody id="maDocList"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const panelCentre = document.getElementById('maPanel-centre');
+  const panelItem = document.getElementById('maPanel-item');
+  const panelDoc = document.getElementById('maPanel-doc');
+  panelCentre.style.display = view === 'centre' ? '' : 'none';
+  panelItem.style.display = view === 'item' ? '' : 'none';
+  panelDoc.style.display = view === 'doc' ? '' : 'none';
+
+  const q = (id) => document.getElementById(id);
+  const centreLogin = isCentreLogin(user);
+
+  /* ----- Shared masters table helpers (Phase 4) ----- */
+  function buildHead(headId, cols, state, onSort) {
+    const el = document.getElementById(headId);
+    if (!el) return;
+    el.innerHTML = '<tr>' + cols.map((c) => {
+      const label = esc(c.label);
+      if (!c.sortable) return '<th class="' + (c.cls || '') + '"><span class="th-label">' + label + '</span></th>';
+      const active = state.key === c.key;
+      const ic = active ? (state.dir === 'asc' ? '&#9650;' : '&#9660;') : '&#8645;';
+      return '<th class="' + (c.cls || '') + '"><span class="th-label" data-sort="' + c.key + '">' + label + '<span class="sort-ic' + (active ? ' active' : '') + '">' + ic + '</span></span></th>';
+    }).join('') + '</tr>';
+    el.querySelectorAll('[data-sort]').forEach((b) => b.addEventListener('click', () => {
+      const k = b.dataset.sort;
+      if (state.key === k) state.dir = state.dir === 'asc' ? 'desc' : 'asc';
+      else { state.key = k; state.dir = 'asc'; }
+      onSort();
+    }));
+  }
+  function sortList(list, state, getVal) {
+    if (!state.key) return list;
+    const dir = state.dir === 'asc' ? 1 : -1;
+    return list.slice().sort((a, b) => {
+      const va = String(getVal(a, state.key) == null ? '' : getVal(a, state.key)).toLowerCase();
+      const vb = String(getVal(b, state.key) == null ? '' : getVal(b, state.key)).toLowerCase();
+      if (va < vb) return -1 * dir;
+      if (va > vb) return 1 * dir;
+      return 0;
+    });
+  }
+
+
+  /* -------- Centre master -------- */
+  const centreList = q('maCentreList');
+  let centreRows = [];
+  let centreSearch = '';
+
+  function parentName(pid) {
+    if (!pid) return '';
+    const p = centreRows.find((c) => String(c.id) === String(pid));
+    return p ? p.name : '';
+  }
+
+  const centreSort = { key: null, dir: 'asc' };
+  const CENTRE_COLS = [
+    { key: 'name', label: 'Centre', sortable: true },
+    { key: 'type', label: 'Type', sortable: true },
+    { key: 'parent', label: 'Parent Centre', sortable: true }
+  ];
+  CENTRE_COLS.push({ key: 'actions', label: '', sortable: false, cls: 'col-sticky' });
+
+  const canManageCentreRow = (row) => !isReadOnly() && (isAdmin() || isViewer() || (centreLogin && String(row.id) !== String(user.centreId)));
+
+  function renderCentreHead() {
+    buildHead('maCentreHead', CENTRE_COLS, centreSort, () => { renderCentreHead(); renderCentreRows(); });
+  }
+
+  function renderCentreRows() {
+    const cnt = q('maCentreCount');
+    const term = centreSearch.trim().toLowerCase();
+    const filtered = centreRows.filter((c) => !term || (c.name || '').toLowerCase().includes(term) || (c.type || '').toLowerCase().includes(term));
+    const list = sortList(filtered, centreSort, (c, k) => k === 'parent' ? parentName(c.parentId) : (k === 'type' ? (c.type || 'CENTRE') : c.name));
+    if (cnt) cnt.textContent = centreRows.length ? `${filtered.length} of ${centreRows.length}` : '';
+    if (!list.length) {
+       centreList.innerHTML = `<tr><td colspan="4" class="empty">${centreRows.length ? 'No centres match your search.' : 'No centres yet.'}</td></tr>`;
+      return;
+    }
+    centreList.innerHTML = list.map((c) => {
+       const par = parentName(c.parentId);
+       const actions = canManageCentreRow(c)
+         ? '<button class="btn sm" data-cact="edit" data-id="' + c.id + '" title="Rename or move this centre">Edit</button><button class="btn red sm" data-cact="del" data-id="' + c.id + '" title="Delete this centre">&times;</button>'
+         : '<span style="color:var(--muted)">-</span>';
+       return `<tr>
+         <td><span class="item-name">${esc(c.name)}</span></td>
+         <td><span class="ma-status ${(c.type || 'CENTRE') === 'CENTRE' ? 'on' : 'sub'}">${esc(c.type || 'CENTRE')}</span></td>
+         <td>${par ? esc(par) : '<span style="color:var(--muted)">-</span>'}</td>
+          <td class="col-sticky"><div class="doc-row-actions">${actions}</div></td>
+       </tr>`;
+    }).join('');
+  }
+
+  function loadCentres() {
+    return fetchCenters().then((rows) => { centreRows = centreScopeRows(rows, user); renderCentreHead(); renderCentreRows(); });
+  }
+
+  function openCentreModal(existing) {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    const isEdit = !!existing;
+    if (centreLogin && isEdit && String(existing.id) === String(user.centreId)) {
+      toast('Your centre is the scope root and cannot be edited here', true);
+      return;
+    }
+    const typeVal = isEdit ? (existing.type || 'CENTRE') : 'CENTRE';
+    const typeOptions = centreLogin
+      ? `<option value="SUB CENTRE"${typeVal === 'SUB CENTRE' ? ' selected' : ''}>SUB CENTRE</option><option value="POINT"${typeVal === 'POINT' ? ' selected' : ''}>POINT</option>`
+      : `<option value="CENTRE"${typeVal === 'CENTRE' ? ' selected' : ''}>CENTRE</option><option value="SUB CENTRE"${typeVal === 'SUB CENTRE' ? ' selected' : ''}>SUB CENTRE</option><option value="POINT"${typeVal === 'POINT' ? ' selected' : ''}>POINT</option>`;
+    const parentRows = visibleCentres(centreLogin
+      ? centreRows.filter((c) => !isEdit || String(c.id) !== String(existing.id))
+      : centreRows.filter((c) => (c.type || 'CENTRE') === 'CENTRE' && (!isEdit || String(c.id) !== String(existing.id))));
+    overlay.innerHTML = `
+      <div class="modal" style="width:min(460px,94vw);max-width:none">
+        <div class="modal-head">
+          <div>
+            <h3>${isEdit ? 'Edit Centre' : 'New Centre'}</h3>
+            <p class="hint">${isEdit ? 'Rename this centre, or move a sub centre under a different parent.' : 'CENTRE = main Satsang place. SUB CENTRE = smaller place under a parent centre.'}</p>
+          </div>
+          <button class="btn sm" id="cmClose">Close</button>
+        </div>
+        <div class="modal-body">
+          <div class="modal-grid" style="margin-top:12px">
+            <div class="field full"><label>Name *</label><input id="cmName" maxlength="120" placeholder="e.g. GURGAON" autocomplete="off" value="${isEdit ? esc(existing.name) : ''}"></div>
+            <div class="field"><label>Type</label><select id="cmType">
+              ${typeOptions}
+            </select></div>
+            <div class="field" id="cmParentField"><label>Parent Centre</label><select id="cmParent"><option value="">(none)</option>${parentRows.map((c) => `<option value="${c.id}"${isEdit && String(existing.parentId) === String(c.id) ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
+          </div>
+          <div class="m-actions">
+            <button class="btn" id="cmCancel">Cancel</button>
+            <button class="btn primary" id="cmSave">${isEdit ? 'Save Changes' : 'Create Centre'}</button>
+          </div>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    const n = (id) => overlay.querySelector('#' + id);
+    const close = () => { document.body.removeChild(overlay); document.removeEventListener('keydown', escClose, true); };
+    const escClose = (e) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', escClose, true);
+    const syncParent = () => {
+      const isCentre = n('cmType').value === 'CENTRE';
+      n('cmParentField').style.display = isCentre ? 'none' : '';
+      if (isCentre) n('cmParent').value = '';
+    };
+    n('cmType').addEventListener('change', syncParent);
+    syncParent();
+    n('cmClose').addEventListener('click', close);
+    n('cmCancel').addEventListener('click', close);
+    overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(); });
+    n('cmSave').addEventListener('click', async () => {
+      try { requireWrite(); } catch (err) { return toast(err.message, true); }
+      const name = n('cmName').value.trim();
+      if (!name) return toast('Centre name is required', true);
+      const type = n('cmType').value;
+       const parentId = type === 'CENTRE' ? null : (n('cmParent').value || null);
+       if (type !== 'CENTRE' && !parentId) return toast('Choose a parent centre', true);
+       if (centreLogin && (type === 'CENTRE' || !centreRows.some((c) => String(c.id) === String(parentId)))) return toast('Centre logins can manage only sub centres and points in their own hierarchy', true);
+      const clash = centreRows.find((c) => String(c.id) !== String(isEdit ? existing.id : '') && (c.name || '').trim().toLowerCase() === name.toLowerCase() && (c.type || 'CENTRE') === type);
+      if (clash) return toast('A ' + type.toLowerCase() + ' named "' + clash.name + '" already exists', true);
+      const btn = n('cmSave');
+      btn.disabled = true;
+      try {
+        const { error } = isEdit
+          ? await sb.from('centres').update({ name, type, parentId }).eq('id', existing.id)
+          : await sb.from('centres').insert({ name, type, parentId });
+        if (error) throw new Error(error.message);
+        toast(isEdit ? 'Centre updated' : 'Centre created: ' + name);
+        close();
+        loadCentres();
+      } catch (err) { btn.disabled = false; toast(err.message, true); }
+    });
+    setTimeout(() => { try { n('cmName').focus(); } catch (e) {} }, 60);
+  }
+
+  if (centreList) {
+    centreList.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-cact]');
+      if (!btn) return;
+       const c = centreRows.find((x) => String(x.id) === String(btn.dataset.id));
+       if (!c) return;
+       if (!canManageCentreRow(c)) return toast('Your centre is the scope root and cannot be changed here', true);
+       if (btn.dataset.cact === 'edit') openCentreModal(c);
+      else if (btn.dataset.cact === 'del') {
+        try { requireWrite(); } catch (err) { return toast(err.message, true); }
+        const kids = centreRows.filter((x) => String(x.parentId) === String(c.id));
+        if (kids.length) return toast('Cannot delete "' + c.name + '" - ' + kids.length + ' sub centre(s) are under it. Move or delete them first.', true);
+        if (!confirm('Delete centre "' + c.name + '"? Its stock rows and SCI forms will also be removed. This cannot be undone.')) return;
+        sb.from('centres').delete().eq('id', c.id)
+          .then(({ error }) => {
+            if (error) throw new Error(error.message);
+            toast('Centre deleted: ' + c.name);
+            loadCentres();
+          })
+          .catch((err) => toast(err.message, true));
+      }
+    });
+  }
+  const maCentreSearch = q('maCentreSearch');
+  if (maCentreSearch) maCentreSearch.addEventListener('input', () => { centreSearch = maCentreSearch.value; renderCentreRows(); });
+  const maAddCentre = q('maAddCentre');
+  if (maAddCentre) maAddCentre.addEventListener('click', () => openCentreModal(null));
+  loadCentres().catch((err) => toast(err.message, true));
+
+  /* -------- Item master -------- */
+  const itemList = document.getElementById('maItemList');
+  let items = [];
+  let itemSearch = '';
+  let itemLetter = '';
+  let itemPage = 0;
+  let itemPageSize = 50;
+  const itemScope = (focus || '').startsWith('item/') ? focus.slice(5) : '';
+  const avItemScope = itemScope === 'capital/av';
+
+  function itemInScope(r) {
+    if (!itemScope) return true;
+    const cls = String(r.classification || '').toLowerCase();
+    if (itemScope === 'capital') return cls === 'capital';
+    if (itemScope === 'capital/av') return cls === 'capital' && !!r.is_sensitive;
+    if (itemScope === 'capital/general') return cls === 'capital' && !r.is_sensitive;
+    if (itemScope === 'general') return cls === 'general';
+    return true;
+  }
+
+  function populateLetterOptions() {
+    const sel = q('maLetter');
+    if (!sel) return;
+    const cur = itemLetter;
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+    sel.innerHTML = '<option value="">All letters</option>' + letters.map((L) => `<option value="${L}">${L}</option>`).join('');
+    sel.value = cur;
+  }
+
+  function filteredItems() {
+    const term = itemSearch.trim().toLowerCase();
+    return items.filter((r) => {
+      if (!itemInScope(r)) return false;
+      if (itemLetter) {
+        const first = (r.name || '').trim().charAt(0).toUpperCase();
+        if (first !== itemLetter) return false;
+      }
+      if (!term) return true;
+      return (r.name || '').toLowerCase().includes(term) || (r.code || '').toLowerCase().includes(term) || (r.category || '').toLowerCase().includes(term) || (r.subcategory || '').toLowerCase().includes(term) || (r.brand || '').toLowerCase().includes(term);
+    });
+  }
+
+  function renderItemPagination(totalPages, n) {
+    const pg = q('maPagination');
+    if (!pg) return;
+    if (!n) { pg.innerHTML = ''; return; }
+    const win = [];
+    for (let p = 0; p < totalPages; p++) {
+      if (totalPages <= 7 || p === 0 || p === totalPages - 1 || Math.abs(p - itemPage) <= 1) win.push(p);
+      else if (win[win.length - 1] !== -1) win.push(-1);
+    }
+    pg.innerHTML = `
+      <span class="pg-info">${itemPage * itemPageSize + 1}-${Math.min(n, (itemPage + 1) * itemPageSize)} of ${n}</span>
+      <button class="pg-btn" data-mpg="prev"${itemPage === 0 ? ' disabled' : ''}>Prev</button>
+      ${win.map((p) => p === -1 ? '<span class="pg-btn" style="border:none;background:none;cursor:default">...</span>' : `<button class="pg-btn${p === itemPage ? ' active' : ''}" data-mpg="${p}">${p + 1}</button>`).join('')}
+      <button class="pg-btn" data-mpg="next"${itemPage >= totalPages - 1 ? ' disabled' : ''}>Next</button>`;
+    pg.querySelectorAll('.pg-btn').forEach((b) => b.addEventListener('click', () => {
+      if (b.disabled) return;
+      if (b.dataset.mpg === 'prev') itemPage = Math.max(0, itemPage - 1);
+      else if (b.dataset.mpg === 'next') itemPage = Math.min(totalPages - 1, itemPage + 1);
+      else itemPage = Number(b.dataset.mpg);
+      renderItemRows();
+    }));
+  }
+
+  const itemSort = { key: 'code', dir: 'asc' };
+  const ITEM_COLS = [
+    { key: 'code', label: 'Code', sortable: true },
+    { key: 'name', label: 'Item Name', sortable: true },
+    ...(avItemScope ? [
+      { key: 'unit', label: 'Unit', sortable: true },
+      { key: 'isWireCable', label: 'Wire / Cable', sortable: true },
+      { key: 'cableLength', label: 'Cable Length', sortable: true },
+      { key: 'connectivity', label: 'Connectivity', sortable: true }
+    ] : []),
+    { key: 'category', label: 'Category', sortable: true },
+    { key: 'subcategory', label: 'Subcategory', sortable: true },
+    { key: 'brand', label: 'Brand', sortable: true },
+    { key: 'createdAt', label: 'Created Date', sortable: true },
+    { key: 'actions', label: '', sortable: false, cls: 'col-sticky' }
+  ];
+
+  function renderItemHead() {
+    buildHead('maItemHead', ITEM_COLS, itemSort, () => { itemPage = 0; renderItemHead(); renderItemRows(); });
+  }
+
+  function itemRowHtml(r) {
+    const avCells = avItemScope ? `
+        <td><span class="item-plain">${esc(r.unit || '-')}</span></td>
+        <td><span class="item-plain">${r.isWireCable ? 'Yes' : 'No'}</span></td>
+        <td><span class="item-plain">${esc(r.cableLength || '-')}</span></td>
+        <td><span class="item-plain">${esc(r.connectivity || '-')}</span></td>` : '';
+    return `<tr>
+        <td><span class="item-code">${esc(r.code || 'ITM-###')}</span></td>
+        <td><span class="item-name">${esc(r.name)}</span></td>${avCells}
+        <td><span class="item-plain">${esc(r.category || '-')}</span></td>
+        <td><span class="item-plain">${esc(r.subcategory || '-')}</span></td>
+        <td><span class="item-plain">${esc(r.brand || '-')}</span></td>
+        <td><span class="ma-created">${r.createdAt ? esc(String(r.createdAt).slice(0, 10)) : '-'}</span></td>
+        <td class="col-sticky"><div class="doc-row-actions"><button class="btn sm" data-act="edit" data-id="${r.id}">Edit</button><button class="btn red sm" data-act="del" data-id="${r.id}">Delete</button></div></td>
+      </tr>`;
+  }
+
+  function renderItemRows() {
+    const list = sortList(filteredItems(), itemSort, (r, k) => {
+      if (k !== 'code') return r[k];
+      const m = /^ITM-(\d+)$/i.exec(String(r.code || '').trim());
+      return m ? String(Number(m[1])).padStart(12, '0') : String(r.code || '');
+    });
+    const totalPages = Math.max(1, Math.ceil(list.length / itemPageSize));
+    if (itemPage >= totalPages) itemPage = totalPages - 1;
+    const cnt = q('maCount');
+    if (cnt) cnt.textContent = items.length ? `${list.length} of ${items.length} items` : '';
+    if (!items.length) {
+      itemList.innerHTML = `<tr><td colspan="${ITEM_COLS.length}" class="empty">No items yet - click Add Item.</td></tr>`;
+      renderItemPagination(totalPages, 0);
+      return;
+    }
+    if (!list.length) {
+      itemList.innerHTML = `<tr><td colspan="${ITEM_COLS.length}" class="empty">No items match your search.</td></tr>`;
+      renderItemPagination(totalPages, 0);
+      return;
+    }
+    const pageRows = list.slice(itemPage * itemPageSize, (itemPage + 1) * itemPageSize);
+    itemList.innerHTML = pageRows.map(itemRowHtml).join('');
+    renderItemPagination(totalPages, list.length);
+  }
+
+  function exportItems() {
+    try {
+      const csvCell = (v) => {
+        const s = v == null ? '' : String(v);
+        return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      };
+      const avHeader = avItemScope ? ['Unit', 'Wire / Cable', 'Cable Length', 'Connectivity'] : [];
+      const rows = filteredItems().map((r) => [r.code || 'ITM-###', r.name || '', ...(avItemScope ? [r.unit || '', r.isWireCable ? 'Yes' : 'No', r.cableLength || '', r.connectivity || ''] : []), r.category || '', r.subcategory || '', r.brand || '', r.createdAt ? String(r.createdAt).slice(0, 10) : '']);
+      const header = ['Code', 'Item Name', ...avHeader, 'Category', 'Subcategory', 'Brand', 'Created Date'];
+      const csv = [header.map(csvCell).join(',')].concat(rows.map((r) => r.map(csvCell).join(','))).join('\r\n');
+      const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'items-master.csv';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      toast('Items exported as CSV');
+    } catch (err) {
+      toast('Export failed: ' + (err.message || err), true);
+    }
+  }
+
+  function loadItems() {
+    return fetchItemsFull().then((rows) => { items = rows; populateLetterOptions(); renderItemHead(); renderItemRows(); });
+  }
+
+  const maSearch = q('maSearch');
+  const maLetter = q('maLetter');
+  const maClear = q('maClear');
+  const maPgSize = q('maPgSize');
+  const maAddItem = q('maAddItem');
+  const maExport = q('maExport');
+  if (maSearch) maSearch.addEventListener('input', () => { itemSearch = maSearch.value; itemPage = 0; renderItemRows(); });
+  if (maLetter) maLetter.addEventListener('change', () => { itemLetter = maLetter.value; itemPage = 0; renderItemRows(); });
+  if (maClear) maClear.addEventListener('click', () => {
+    itemSearch = ''; itemLetter = ''; itemPage = 0;
+    if (maSearch) maSearch.value = '';
+    if (maLetter) maLetter.value = '';
+    renderItemRows();
+  });
+  if (maPgSize) maPgSize.addEventListener('change', () => { itemPageSize = Number(maPgSize.value) || 50; itemPage = 0; renderItemRows(); });
+  if (maAddItem) maAddItem.addEventListener('click', () => openItemModal('create', null, itemScope));
+  const maExpMenu = q('maExpMenu');
+  if (maExport && maExpMenu) {
+    maExport.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const open = maExpMenu.classList.toggle('open');
+      if (open) setTimeout(() => document.addEventListener('click', () => maExpMenu.classList.remove('open'), { once: true }), 0);
+    });
+    maExpMenu.addEventListener('click', (e) => e.stopPropagation());
+    const maExpCsv = q('maExpCsv');
+    if (maExpCsv) maExpCsv.addEventListener('click', () => { maExpMenu.classList.remove('open'); exportItems(); });
+    const maExpPrint = q('maExpPrint');
+    if (maExpPrint) maExpPrint.addEventListener('click', () => { maExpMenu.classList.remove('open'); window.print(); });
+  }
+
+  itemList.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-act]');
+    if (!btn) return;
+    const id = btn.dataset.id;
+    const act = btn.dataset.act;
+    if (act === 'edit') {
+      const r = items.find((x) => String(x.id) === id);
+      if (r) openItemModal('edit', r, itemScope);
+    } else if (act === 'del') {
+      const r = items.find((x) => String(x.id) === id);
+      if (!r || !confirm('Delete "' + r.name + '" and remove its stock rows from every centre?')) return;
+      deleteStockItem(id, r.name)
+        .then(() => { toast('Item deleted'); loadItems(); })
+        .catch((err) => toast(err.message, true));
+    }
+  });
+
+  function itemVal(r, k) { return r && r[k] != null ? r[k] : ''; }
+
+  function openItemModal(mode, record, scope) {
+    const isEdit = mode === 'edit';
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal" style="width:min(760px,96vw);max-width:none">
+        <div class="modal-head">
+          <div>
+            <h3>${isEdit ? 'Edit Item' : 'Add New Item'}</h3>
+            <p class="hint">${isEdit
+              ? `Editing <b>${esc(record.name)}</b>${record.code ? ' (' + esc(record.code) + ')' : ''} - created ${record.createdAt ? esc(String(record.createdAt).slice(0, 10)) : 'unknown'}`
+              : 'New catalogue entry gets an auto-generated item code (ITM-###).'}</p>
+          </div>
+          <button class="btn sm" id="imClose">Close</button>
+        </div>
+        <div class="modal-body">
+          <div class="modal-sec">
+            <div class="modal-sec-title">Item</div>
+            <div class="modal-grid">
+              <div class="field full">
+                <label for="imName">Item Name *</label>
+                <input id="imName" type="text" maxlength="200" placeholder="e.g. Amplifier 80 W" autocomplete="off" value="${esc(itemVal(record, 'name'))}">
+              </div>
+<div id="imSim" class="full"></div>
+              </div>
+          </div>
+          <div class="modal-sec">
+            <div class="modal-sec-title">Classification</div>
+            <div class="modal-grid">
+              <div class="field"><label for="imCategory">Category</label><input id="imCategory" type="text" maxlength="100" placeholder="e.g. Electronics" value="${esc(itemVal(record, 'category'))}"></div>
+              <div class="field"><label for="imSub">Subcategory (optional)</label><input id="imSub" type="text" maxlength="100" placeholder="e.g. Audio" value="${esc(itemVal(record, 'subcategory'))}"></div>
+              <div class="field"><label for="imBrand">Brand</label><input id="imBrand" type="text" maxlength="100" placeholder="e.g. Sony" value="${esc(itemVal(record, 'brand'))}"></div>
+            </div>
+          </div>
+          ${scope === 'capital/av' ? `
+          <div class="modal-sec">
+            <div class="modal-sec-title">AV Details</div>
+            <div class="modal-grid">
+              <div class="field"><label for="imUnit">Unit</label>${unitSelectHtml(itemVal(record, 'unit'), 'imUnit')}</div>
+              <div class="field"><label for="imConnectivity">Connectivity</label><input id="imConnectivity" type="text" maxlength="120" placeholder="e.g. HDMI, XLR, Bluetooth" value="${esc(itemVal(record, 'connectivity'))}"></div>
+              <div class="field"><label for="imWire" style="text-transform:none"><input id="imWire" type="checkbox"${itemVal(record, 'isWireCable') ? ' checked' : ''} style="width:auto;height:auto;margin-right:6px"> Wire / Cable</label></div>
+              <div class="field" id="imCableField" style="display:none"><label for="imCableLength">Cable Length</label><input id="imCableLength" type="text" maxlength="60" placeholder="e.g. 5 m" value="${esc(itemVal(record, 'cableLength'))}"></div>
+            </div>
+          </div>` : ''}
+        </div>
+        <div class="m-actions">
+          <button class="btn" id="imCancel">Cancel</button>
+          <button class="btn primary" id="imSave">${isEdit ? 'Save Changes' : 'Create New Item'}</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+
+    const close = () => overlay.remove();
+    const nameEl = overlay.querySelector('#imName');
+    const saveBtn = overlay.querySelector('#imSave');
+    const simBox = overlay.querySelector('#imSim');
+    const field = (id) => overlay.querySelector(id);
+    const wireEl = field('#imWire');
+    const cableField = field('#imCableField');
+    const syncWire = () => {
+      if (!wireEl || !cableField) return;
+      cableField.style.display = wireEl.checked ? '' : 'none';
+      if (!wireEl.checked) field('#imCableLength').value = '';
+    };
+    if (wireEl) {
+      wireEl.addEventListener('change', syncWire);
+      syncWire();
+    }
+    let existingId = null;
+
+    const collect = () => {
+      const f = {
+        name: field('#imName').value.trim(),
+        category: field('#imCategory').value.trim(),
+        subcategory: field('#imSub').value.trim(),
+        brand: field('#imBrand').value.trim()
+      };
+      if (wireEl) {
+        f.unit = field('#imUnit').value.trim();
+        f.isWireCable = wireEl.checked;
+        f.cableLength = wireEl.checked ? field('#imCableLength').value.trim() : '';
+        f.connectivity = field('#imConnectivity').value.trim();
+      }
+      return f;
+    };
+
+    function useExisting(m) {
+      existingId = m.id;
+      nameEl.value = m.name || '';
+      nameEl.readOnly = true;
+      field('#imCategory').value = m.category || '';
+      field('#imSub').value = m.subcategory || '';
+      field('#imBrand').value = m.brand || '';
+      if (wireEl) {
+        field('#imUnit').value = m.unit || '';
+        wireEl.checked = !!m.isWireCable;
+        field('#imCableLength').value = m.cableLength || '';
+        field('#imConnectivity').value = m.connectivity || '';
+        syncWire();
+      }
+      simBox.innerHTML = `<div class="im-selected">[OK] Using existing item <b>${esc(m.name)}</b>${m.code ? ' (' + esc(m.code) + ')' : ''}. No new record will be created.</div>`;
+      saveBtn.textContent = 'Done - Using Existing Item';
+      nameEl.focus();
+    }
+
+    function renderSimilar() {
+      const val = nameEl.value.trim();
+      const n = normItemName(val);
+      const exact = n ? items.find((r) => normItemName(r.name) === n) : null;
+      const sims = exact ? [] : (n ? findSimilarItems(items, val) : []);
+      if (!exact && !sims.length) { simBox.innerHTML = ''; return; }
+      simBox.innerHTML = `<div class="im-sim">
+        ${exact ? `
+          <div class="im-sim-hi">Info: This item already exists as <b>${esc(exact.name)}</b> <span class="sim-meta">${esc(exact.code || 'ITM-###')} - ${esc(exact.category || 'no category')}</span></div>
+          <div class="im-sim-row"><span>Join the existing record instead of creating a duplicate.</span><button class="btn primary sm" data-use-exact="1">Use Existing Item</button></div>
+          <div class="im-sim-row"><span>You can still create a separate record.</span><button class="btn sm" data-new-any="1">Create New Item</button></div>` : ''}
+        ${sims.length ? `
+          <div class="im-sim-note">Similar existing items</div>
+          ${sims.map((m) => `
+            <div class="im-sim-row">
+              <span><b>${esc(m.item.name)}</b> <span class="sim-meta">${esc(m.item.code || 'ITM-###')} - ${esc(m.item.category || 'no category')}</span></span>
+              <button class="btn primary sm" data-use-idx="${m.item.id}">Use Existing Item</button>
+            </div>`).join('')}
+          <div class="im-sim-row"><span>None of these match? Create a new record.</span><button class="btn sm" data-new-any="1">Create New Item</button></div>` : ''}
+      </div>`;
+      const useExact = simBox.querySelector('[data-use-exact]');
+      if (useExact) useExact.addEventListener('click', () => useExisting(exact));
+      simBox.querySelectorAll('[data-use-idx]').forEach((b) => b.addEventListener('click', () => {
+        const m = items.find((x) => String(x.id) === String(b.dataset.useIdx));
+        if (m) useExisting(m);
+      }));
+      simBox.querySelectorAll('[data-new-any]').forEach((b) => b.addEventListener('click', () => {
+        existingId = null;
+        nameEl.readOnly = false;
+        saveBtn.textContent = 'Create New Item';
+        simBox.innerHTML = '';
+        nameEl.focus();
+      }));
+    }
+
+    if (!isEdit) {
+      let simTimer = null;
+      nameEl.addEventListener('input', () => {
+        clearTimeout(simTimer);
+        simTimer = setTimeout(renderSimilar, 350);
+      });
+    }
+
+    function save() {
+      const f = collect();
+      if (!f.name) return toast('Item name is required', true);
+      if (f.isWireCable && !f.cableLength) return toast('Cable length is required for wire/cable items', true);
+      if (existingId) {
+        const m = items.find((x) => String(x.id) === String(existingId));
+        if (m) toast('Using existing item "' + m.name + '" - no new record created');
+        close();
+        return;
+      }
+      const clash = items.find((x) => String(x.id) !== String(isEdit ? record.id : '') && normItemName(x.name) === normItemName(f.name));
+      if (clash) return toast('Item name already exists as "' + clash.name + '"', true);
+      saveBtn.disabled = true;
+      const op = isEdit ? updateItemRecord(record.id, f, record.name) : createStockItem(Object.assign({}, f, itemClassificationForScope(scope)));
+      op.then(() => { toast(isEdit ? 'Item updated' : 'Item added with auto-generated code'); close(); loadItems(); })
+        .catch((err) => { saveBtn.disabled = false; toast(err.message, true); });
+    }
+
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+    overlay.querySelector('#imClose').addEventListener('click', close);
+    overlay.querySelector('#imCancel').addEventListener('click', close);
+    saveBtn.addEventListener('click', save);
+    setTimeout(() => nameEl.focus(), 60);
+  }
+
+  loadItems().catch((err) => toast(err.message, true));
+
+  /* -------- Document master -------- */
+  const docList = document.getElementById('maDocList');
+  let docs = [];
+
+  const docSort = { key: 'docNo', dir: 'asc' };
+  const DOC_COLS = [
+    { key: 'docNo', label: 'Doc No.', sortable: true },
+    { key: 'name', label: 'Document', sortable: true },
+    { key: 'pdf', label: 'Word', sortable: false }
+  ];
+  DOC_COLS.push({ key: 'actions', label: '', sortable: false, cls: 'col-sticky' });
+
+  function renderDocHead() {
+    buildHead('maDocHead', DOC_COLS, docSort, () => { renderDocHead(); renderDocRows(); });
+  }
+
+  function renderDocRows() {
+    const cnt = q('maDocCount');
+    if (cnt) cnt.textContent = docs.length ? `${docs.length} documents` : '';
+    if (!docs.length) {
+       docList.innerHTML = `<tr><td colspan="4" class="empty">No documents yet.</td></tr>`;
+      return;
+    }
+    const list = sortList(docs, docSort, (d, k) => {
+      if (k !== 'docNo') return d[k];
+      const m = /^DOC-(\d+)$/i.exec(String(d.docNo || '').trim());
+      return m ? String(Number(m[1])).padStart(12, '0') : String(d.docNo || '');
+    });
+    const me = getUser() || {};
+    docList.innerHTML = list.map((d) => {
+      const mine = !!(me.authId && d.createdBy && String(d.createdBy) === String(me.authId));
+      const canDelete = isSuperAdmin() || mine;
+      return `
+      <tr>
+        <td><span class="item-code">${esc(d.docNo || 'DOC-###')}</span></td>
+        <td><span class="item-name">${esc(d.name)}</span><div class="doc-desc">${esc(d.description || '')}</div></td>
+        <td>
+          <div class="doc-row-actions">
+            <label class="btn sm" style="margin:0">${d.document ? 'Replace' : 'Upload Word'}
+              <input type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" data-act="upload" data-id="${d.id}" style="display:none">
+            </label>
+            ${d.document ? `<a class="file-link" href="${storageFileUrl(d.document)}" target="_blank" title="${esc(d.documentName || '')}">Open Word</a>` : ''}
+          </div>
+        </td>
+         <td class="col-sticky">${canDelete ? `<button class="btn red sm" data-act="deldoc" data-id="${d.id}">Delete</button>` : ''}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  async function ensureAuthId() {
+    const u = getUser();
+    if (!u || u.authId) return u;
+    const { data } = await sb.auth.getSession();
+    const id = data && data.session && data.session.user && data.session.user.id;
+    if (id) { u.authId = id; safeStorageSet('sms_user', JSON.stringify(u)); }
+    return u;
+  }
+
+  function loadDocs() {
+    return ensureAuthId().then(() => fetchDocuments()).then(async (rows) => {
+      docs = rows;
+      const missing = docs.filter((d) => !String(d.docNo || '').trim()).sort((a, b) => Number(a.id) - Number(b.id));
+      if (missing.length) {
+        let max = 0;
+        docs.forEach((d) => {
+          const m = /^DOC-(\d+)$/.exec(String(d.docNo || '').trim());
+          if (m) max = Math.max(max, Number(m[1]));
+        });
+        for (let i = 0; i < missing.length; i++) {
+          const next = 'DOC-' + String(max + i + 1).padStart(3, '0');
+          try {
+            await updateDocumentRecord(missing[i].id, { docNo: next });
+            missing[i].docNo = next;
+          } catch (e) { break; }
+        }
+      }
+      renderDocHead();
+      renderDocRows();
+    });
+  }
+
+  const maAddDoc = q('maAddDoc');
+  if (maAddDoc) maAddDoc.addEventListener('click', () => {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal" style="width:min(560px,90vw);height:min(560px,90vw);max-width:none;max-height:calc(100vh - 32px);padding:32px;display:flex;flex-direction:column">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
+          <h3 style="margin:0;font-size:22px">Add Document</h3>
+          <button class="btn sm" id="adClose" style="padding:8px 14px;font-size:14px">Close</button>
+        </div>
+        <div style="margin-top:20px;display:grid;gap:16px;flex:1;align-content:center">
+          <input id="adName" placeholder="Document name (e.g. SCI55)" maxlength="100" autocomplete="off" style="padding:14px 16px;font-size:16px">
+          <input id="adDesc" placeholder="Description (optional)" maxlength="255" autocomplete="off" style="padding:14px 16px;font-size:16px">
+          <button class="btn primary" id="adSave" style="padding:15px;font-size:16px">+ Create Document</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    const close = () => overlay.remove();
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+    overlay.querySelector('#adClose').addEventListener('click', close);
+    overlay.querySelector('#adSave').addEventListener('click', () => {
+      const name = overlay.querySelector('#adName').value.trim();
+      if (!name) return toast('Document name is required', true);
+      const btn = overlay.querySelector('#adSave');
+      btn.disabled = true;
+      createDocumentRecord({ name, description: overlay.querySelector('#adDesc').value })
+        .then(() => { toast('Document added with auto-generated number'); close(); loadDocs(); })
+        .catch((err) => { btn.disabled = false; toast(err.message, true); });
+    });
+    setTimeout(() => { const el = overlay.querySelector('#adName'); if (el) el.focus(); }, 60);
+  });
+
+  docList.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-act="deldoc"]');
+    if (!btn) return;
+    const id = btn.dataset.id;
+    const d = docs.find((x) => String(x.id) === id);
+    if (!d) return;
+    if (btn.dataset.act === 'deldoc') {
+      if (!confirm('Delete document "' + d.name + '"?')) return;
+      deleteDocumentRecord(id)
+        .then(() => { toast('Document deleted'); loadDocs(); })
+        .catch((err) => toast(err.message, true));
+    }
+  });
+
+  docList.addEventListener('change', (e) => {
+    const input = e.target;
+    if (!input.matches('[data-act="upload"]')) return;
+    const file = input.files[0];
+    if (!file) return;
+    try { requireWrite(); } catch (err) { return toast(err.message, true); }
+    if (file.size > 2 * 1024 * 1024 || !/\.docx$/i.test(file.name)) return toast('Choose a .docx Word file no larger than 2 MB', true);
+    const id = input.dataset.id;
+    const path = 'docs/' + Date.now() + '_' + file.name;
+    sb.storage.from('uploads').upload(path, file, { contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', cacheControl: '3600', upsert: false })
+      .then(async ({ error: upErr }) => {
+        if (upErr) throw new Error('Word upload failed: ' + upErr.message);
+        const old = (docs.find((x) => String(x.id) === id) || {}).document;
+        await updateDocumentRecord(id, { document: path, documentName: file.name });
+        if (old) { try { await sb.storage.from('uploads').remove([old]); } catch (e) {} }
+        toast('Word file uploaded');
+        loadDocs();
+      })
+      .catch((err) => toast(err.message, true));
+  });
+
+  loadDocs().catch((err) => toast(err.message, true));
+}
+
+/* =========================================================================
+   SCI forms page
+   ========================================================================= */
+function renderSCIDownloadPage(user, focus) {
+  document.body.classList.remove('login-page');
+  const content = document.getElementById('content');
+  const code = SCI_FORM_META.some((m) => m.code === focus) ? focus : SCI_FORM_META[0].code;
+  const meta = SCI_FORM_META.find((m) => m.code === code) || SCI_FORM_META[0];
+  const file = SCI_DOWNLOADS[code] || '';
+  const href = file ? encodeURI('downloads/' + file) : '#';
+  const u2 = getUser();
+  const isCentreUser = u2 && typeof u2.id === 'number' && false;
+  const showUpload = !isCentreUser && !isReadOnly();
+  content.innerHTML = `
+    <div class="logo-banner">
+      <div>
+        <h2>${esc(code)} - ${esc(meta.title)}</h2>
+        <p>${esc(meta.hint || '')}</p>
+      </div>
+    </div>
+    <div class="card sci-dl-card">
+      <div class="sci-dl-chip">${esc(code)}</div>
+      <h3>${esc(meta.title)}</h3>
+      <p>${esc(meta.hint || '')}</p>
+      <a class="btn primary sci-dl-btn" href="${href}" download rel="noopener">Download form (.PDF)</a>
+      <p class="hint">Official PDF form${showUpload ? ' - open it, fill in the details, then upload the filled .docx below.' : '.'}</p>
+    </div>
+    ${showUpload ? `<div class="card sci-up-card">
+      <div class="sci-dl-chip">UPLOAD</div>
+      <h3>Upload Filled Form</h3>
+      <p>Upload the ${esc(code)} form you filled in Word. The items and quantities are read out of the document - you can check and fix them before submitting. Stock changes only after an admin approves the form.</p>
+      <input id="sciFillFile" class="sci-up-file" type="file" accept=".docx">
+      <p class="hint">Word (.docx) only, up to 2 MB.</p>
+    </div>` : ''}`;
+  if (showUpload) {
+    const input = document.getElementById('sciFillFile');
+    if (input) input.addEventListener('change', () => {
+      const f = input.files && input.files[0];
+      input.value = '';
+      if (!f) return;
+      if (!/\.docx$/i.test(f.name)) return toast('Please choose a Word (.docx) file', true);
+      if (f.size > 2 * 1024 * 1024) return toast('File is too large (max 2 MB)', true);
+      openSCIUploadModal(f, code);
+    });
+  }
+}
+
+function loadJSZip() {
+  if (window.JSZip) return Promise.resolve(window.JSZip);
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
+    s.onload = () => window.JSZip ? resolve(window.JSZip) : reject(new Error('Could not start the .docx reader'));
+    s.onerror = () => reject(new Error('Could not load the .docx reader - check your internet connection'));
+    document.head.appendChild(s);
+  });
+}
+
+const SCI_DETECT = [
+  ['SCI45', /condemn/i],
+  ['SCI43', /transfer\s+of\s+surplus|surplus\s+items?\s+from/i],
+  ['SCI34', /sale\s+proceeds|scrap/i],
+  ['SCI15', /donation|offer\s+of\s+items?/i],
+  ['SCI76', /issue\s+voucher|material\s+issue/i],
+  ['SCI53', /from\s+beas|requirement\s+of\s+items?/i]
+];
+
+async function parseFilledDocx(file) {
+  const JSZip = await loadJSZip();
+  const zip = await JSZip.loadAsync(file);
+  const entry = zip.file('word/document.xml');
+  if (!entry) throw new Error('This does not look like a Word (.docx) file');
+  const xml = await entry.async('string');
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length) throw new Error('Could not read the Word document');
+  const cellText = (tc) => Array.from(tc.getElementsByTagName('w:t')).map((t) => t.textContent || '').join('').trim();
+  const rowCells = (tr) => Array.from(tr.getElementsByTagName('w:tc')).map(cellText);
+  const tables = Array.from(doc.getElementsByTagName('w:tbl')).map((tbl) => Array.from(tbl.getElementsByTagName('w:tr')).map(rowCells));
+  const paras = Array.from(doc.getElementsByTagName('w:p')).map((p) => Array.from(p.getElementsByTagName('w:t')).map((t) => t.textContent || '').join('').trim()).filter(Boolean);
+  const text = paras.join('\n');
+
+  let code = '';
+  const hay = (file.name || '') + '\n' + text;
+  for (const [c, re] of SCI_DETECT) { if (re.test(hay)) { code = c; break; } }
+
+  const qtyHead = /^(total\s+)?(qty|quantity|nos?\.?|numbers?|units?)\b/i;
+  const nameHead = /(description|particulars|name\s+of|item\s*name|article|material\s*desc)/i;
+  const unitHead = /^unit/i;
+  const items = [];
+  for (const rows of tables) {
+    let header = -1, ni = -1, qi = -1, ui = -1;
+    for (let r = 0; r < rows.length; r++) {
+      const cells = rows[r];
+      const qi2 = cells.findIndex((c) => qtyHead.test(c));
+      const ni2 = cells.findIndex((c) => nameHead.test(c));
+      if (qi2 > -1 && ni2 > -1) { header = r; qi = qi2; ni = ni2; ui = cells.findIndex((c) => unitHead.test(c)); break; }
+    }
+    if (header < 0) continue;
+    for (let r = header + 1; r < rows.length; r++) {
+      const cells = rows[r];
+      if (cells.length <= Math.max(ni, qi)) continue;
+      const name = (cells[ni] || '').replace(/\s+/g, ' ').trim();
+      if (!name || name.length > 140) continue;
+      if (/^(total|sub\s*total|grand\s*total|sum)\b/i.test(name)) continue;
+      if (qtyHead.test(name) || nameHead.test(name)) continue;
+      const qm = (cells[qi] || '').match(/\d+/);
+      const qty = qm ? Number(qm[0]) : 0;
+      if (!qty) continue;
+      const unit = ui > -1 && cells[ui] ? cells[ui].replace(/\s+/g, ' ').trim() : '';
+      items.push({ name, qty, unit });
+    }
+  }
+
+  let sewadar = '';
+  const sm = text.match(/sewadar(?:'s)?\s*name\s*[:.\-]?\s*([^\n]{2,80})/i);
+  if (sm) sewadar = sm[1].replace(/\s*[,;|].*$/, '').trim();
+  let badge = '';
+  const bm = text.match(/badge(?:\s*(?:no|number|#))?\s*[:.\-]?\s*([A-Za-z0-9]{12})\b/i);
+  if (bm) badge = bm[1].toUpperCase();
+
+  return { code, items, sewadar, badge };
+}
+
+async function openSCIUploadModal(file, expectedCode) {
+  const me = getUser() || {};
+  const isCentre = typeof me.id === 'number';
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `
+    <div class="modal" style="width:min(780px,96vw);max-width:none">
+      <div class="modal-head">
+        <div>
+          <h3>Review &amp; Submit Form</h3>
+          <p class="hint">File: <b>${esc(file.name)}</b> - check the items read from your document, fix anything wrong, then submit for admin approval.</p>
+        </div>
+        <button class="btn sm" id="suClose">Close</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-grid" style="margin-top:10px">
+          <div class="field"><label>Form Type *</label><select id="suType">${SCI_FORM_META.map((m) => `<option value="${m.code}"${m.code === expectedCode ? ' selected' : ''}>${esc(m.code)} - ${esc(m.title)}</option>`).join('')}</select></div>
+          <div class="field"><label>Centre ${isCentre ? '' : '*'}</label>${isCentre
+            ? `<input type="text" value="${esc(me.centreName || '')}" readonly>`
+            : '<select id="suCentre"><option value="">Select centre...</option></select>'}</div>
+          <div class="field"><label>Sewadar Name *</label><input id="suSewadar" type="text" maxlength="120" autocomplete="off" placeholder="Name of sewadar"></div>
+          <div class="field"><label>Badge No. * (12 letters/numbers)</label><input id="suBadge" type="text" maxlength="12" autocomplete="off" placeholder="e.g. AB12CD34EF56"></div>
+          <div class="field" id="suDestField" style="display:none"><label>Transfer To Centre *</label><select id="suDest"><option value="">Select destination...</option></select></div>
+          <div class="field" id="suAmtField" style="display:none"><label>Sale Amount</label><input id="suAmount" type="number" min="0" step="0.01" placeholder="0.00"></div>
+          <div class="field"><label>Approval No.</label><input id="suApproval" type="text" maxlength="60" autocomplete="off" placeholder="If any"></div>
+          <div class="field"><label>Remarks</label><input id="suRemarks" type="text" maxlength="400" autocomplete="off" placeholder="Optional"></div>
+        </div>
+        <div class="field full" style="margin-top:14px">
+          <label>Items from the form (edit name, quantity or unit as needed)</label>
+          <div id="suItems" class="sci-items"><div class="hint" style="padding:14px">Reading the .docx file...</div></div>
+          <button class="btn sm" id="suAddRow" type="button">+ Add Row</button>
+        </div>
+        <datalist id="suItemNames"></datalist>
+        <div class="m-actions">
+          <button class="btn" id="suCancel" type="button">Cancel</button>
+          <button class="btn primary" id="suSave" type="button">Submit for Review</button>
+        </div>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  let stockData = null;
+  let centres = [];
+  const n = (id) => overlay.querySelector('#' + id);
+  const itemsEl = n('suItems');
+  const close = () => { if (overlay.parentNode) document.body.removeChild(overlay); document.removeEventListener('keydown', escUp, true); };
+  const escUp = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', escUp, true);
+  n('suClose').addEventListener('click', close);
+  n('suCancel').addEventListener('click', close);
+  overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(); });
+
+  const centreIdNow = () => {
+    if (isCentre) return me.centreId != null ? me.centreId : (typeof me.id === 'number' ? me.id : null);
+    const v = n('suCentre') ? n('suCentre').value : '';
+    return v ? Number(v) : null;
+  };
+
+  function stockCanon(centreId, name) {
+    if (!centreId || !name || !stockData) return null;
+    const bag = stockData.stock[centreId] || {};
+    const t = normItemName(name);
+    if (!t) return null;
+    return Object.keys(bag).find((k) => normItemName(k) === t) || null;
+  }
+
+  function refreshDatalist() {
+    const dl = n('suItemNames');
+    if (!dl) return;
+    const set = new Set(stockData ? stockData.items || [] : []);
+    const bag = centreIdNow() && stockData ? stockData.stock[centreIdNow()] || {} : {};
+    Object.keys(bag).forEach((k) => set.add(k));
+    dl.innerHTML = Array.from(set).sort().map((v) => `<option value="${esc(v)}"></option>`).join('');
+  }
+
+  function rowHtml(item) {
+    return `<div class="sci-item-row">
+      <div class="cell">
+        <input class="sci-item-name" type="text" list="suItemNames" value="${esc(item.name)}" placeholder="Item name" autocomplete="off">
+        <small class="su-hint" style="display:none"></small>
+      </div>
+      <input class="sci-item-qty" type="number" min="1" step="1" value="${item.qty || ''}" placeholder="Qty">
+      <input class="sci-item-unit" type="text" value="${esc(item.unit || '')}" placeholder="Unit">
+      <button class="btn sm su-del" type="button" title="Remove row">x</button>
+    </div>`;
+  }
+
+  function syncRowHint(row) {
+    const nameEl = row.querySelector('.sci-item-name');
+    const hint = row.querySelector('.su-hint');
+    const unitEl = row.querySelector('.sci-item-unit');
+    const cid = centreIdNow();
+    const canon = stockCanon(cid, nameEl.value);
+    if (canon && stockData) {
+      const q = (stockData.stock[cid] || {})[canon];
+      const u = (stockData.unit[cid] || {})[canon] || '';
+      hint.textContent = 'In stock: ' + q + (u ? ' ' + u : '');
+      hint.style.display = '';
+      if (!unitEl.value && u) unitEl.value = u;
+    } else {
+      hint.style.display = 'none';
+    }
+  }
+
+  function addRow(item) {
+    const wrap = document.createElement('div');
+    wrap.innerHTML = rowHtml(item || { name: '', qty: '', unit: '' });
+    const row = wrap.firstElementChild;
+    itemsEl.appendChild(row);
+    return row;
+  }
+
+  itemsEl.addEventListener('click', (e) => {
+    const del = e.target.closest('.su-del');
+    if (!del) return;
+    const row = del.closest('.sci-item-row');
+    if (itemsEl.querySelectorAll('.sci-item-row').length <= 1) {
+      row.querySelector('.sci-item-name').value = '';
+      row.querySelector('.sci-item-qty').value = '';
+      row.querySelector('.sci-item-unit').value = '';
+      row.querySelector('.su-hint').style.display = 'none';
+      return;
+    }
+    row.remove();
+  });
+  itemsEl.addEventListener('change', (e) => {
+    if (!e.target.classList.contains('sci-item-name')) return;
+    syncRowHint(e.target.closest('.sci-item-row'));
+  });
+  n('suAddRow').addEventListener('click', () => { const r = addRow(); r.querySelector('.sci-item-name').focus(); });
+
+  const typeSel = n('suType');
+  const syncType = () => {
+    const t = typeSel.value;
+    n('suDestField').style.display = t === 'SCI43' ? '' : 'none';
+    n('suAmtField').style.display = t === 'SCI34' ? '' : 'none';
+  };
+  typeSel.addEventListener('change', syncType);
+  syncType();
+  if (n('suCentre')) n('suCentre').addEventListener('change', () => { refreshDatalist(); itemsEl.querySelectorAll('.sci-item-row').forEach(syncRowHint); });
+
+  n('suSave').addEventListener('click', submitUpload);
+  setTimeout(() => { try { n('suSewadar').focus(); } catch (e) {} }, 60);
+
+  let stockLoading = true;
+  Promise.all([
+    fetchCenters().catch(() => []),
+    fetchStock().catch(() => null)
+  ]).then(([cs, st]) => {
+    centres = cs || [];
+    stockData = st;
+    stockLoading = false;
+    const type = n('suType');
+    const centreSel = n('suCentre');
+    if (centreSel) centreSel.innerHTML = '<option value="">Select centre...</option>' + visibleCentres(centres).map((c) => `<option value="${c.id}">${esc(c.name)}${c.type && c.type !== 'CENTRE' ? ' (' + esc(c.type) + ')' : ''}</option>`).join('');
+    const destSel = n('suDest');
+    if (destSel) destSel.innerHTML = '<option value="">Select destination...</option>' + visibleCentres(centres).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+    refreshDatalist();
+  });
+
+  await (async () => {
+    let parsed = { code: '', items: [], sewadar: '', badge: '' };
+    try { parsed = await parseFilledDocx(file); }
+    catch (err) { toast(err.message, true); }
+    const detected = parsed.code;
+    if (detected && detected !== expectedCode) {
+      typeSel.value = detected;
+      syncType();
+      const note = n('suClose').closest('.modal-head').querySelector('.hint');
+      if (note) note.innerHTML = esc(note.textContent) + ` <b style="color:var(--amber,#b8860b)">Detected form type ${esc(detected)} - different from this page (${esc(expectedCode)}). Please verify.</b>`;
+    }
+    if (parsed.sewadar) n('suSewadar').value = parsed.sewadar.slice(0, 120);
+    if (parsed.badge) n('suBadge').value = parsed.badge;
+    itemsEl.innerHTML = '';
+    if (parsed.items && parsed.items.length) {
+      parsed.items.forEach((it) => addRow(it));
+      itemsEl.querySelectorAll('.sci-item-row').forEach(syncRowHint);
+    } else {
+      addRow();
+      toast('Could not read items automatically - please add them below', true);
+    }
+  })();
+
+  async function submitUpload() {
+    try { requireWrite(); } catch (err) { return toast(err.message, true); }
+    const btn = n('suSave');
+    const type = typeSel.value;
+    const meta = SCI_FORM_META.find((m) => m.code === type) || SCI_FORM_META[0];
+    const centreId = centreIdNow();
+    if (!centreId) return toast('Select the centre for this form', true);
+    const centreName = isCentre ? (me.centreName || '') : ((centres.find((c) => String(c.id) === String(centreId)) || {}).name || '');
+    const sewadar = n('suSewadar').value.trim();
+    if (!sewadar) return toast('Enter the sewadar name', true);
+    const badge = n('suBadge').value.trim().toUpperCase();
+    if (!/^[A-Z0-9]{12}$/.test(badge)) return toast('Badge number must contain exactly 12 letters and numbers', true);
+    const destId = type === 'SCI43' ? (n('suDest').value ? Number(n('suDest').value) : null) : null;
+    if (type === 'SCI43' && !destId) return toast('Select the destination centre for this transfer', true);
+    const items = Array.from(itemsEl.querySelectorAll('.sci-item-row')).map((row) => {
+      let name = row.querySelector('.sci-item-name').value.trim();
+      const qty = Number(row.querySelector('.sci-item-qty').value) || 0;
+      const unit = row.querySelector('.sci-item-unit').value.trim();
+      const canon = stockCanon(centreId, name);
+      if (canon) name = canon;
+      return { name, qty, unit };
+    }).filter((r) => r.name && r.qty > 0);
+    if (!items.length) return toast('Enter at least one item and its quantity', true);
+    btn.disabled = true;
+    try {
+      const storagePath = Date.now() + '_' + file.name;
+      const { error: upErr } = await sb.storage.from('uploads').upload(storagePath, file, { contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', cacheControl: '3600', upsert: false });
+      if (upErr) throw new Error('File upload failed: ' + upErr.message);
+      const { error: insErr } = await sb.from('sci_forms').insert({
+        formType: type,
+        formTitle: meta.title,
+        centreId,
+        centreName,
+        sewadarName: sewadar,
+        sewadarBadge: badge,
+        details: { items, description: '', approvalNo: n('suApproval').value.trim() },
+        remarks: n('suRemarks').value.trim(),
+        quantity: items.reduce((a, r) => a + r.qty, 0),
+        amount: n('suAmount') && n('suAmount').value ? Number(n('suAmount').value) : null,
+        destinationCentreId: destId,
+        destinationCentreName: destId ? ((centres.find((c) => Number(c.id) === destId) || {}).name || '') : null,
+        document: storagePath,
+        documentName: file.name,
+        status: 'pending'
+      });
+      if (insErr) throw new Error('Submission failed: ' + insErr.message);
+      toast(type + ' submitted - stock will change when an admin approves it');
+      close();
+    } catch (err) { btn.disabled = false; toast(err.message, true); }
+  }
+}
+
+function renderSCIFormsPage(user, focus) {
+  return renderSCIDownloadPage(user, focus);
+  /* SCI form editor disabled - download-only page (see renderSCIDownloadPage above). */
+  document.body.classList.remove('login-page');
+  const content = document.getElementById('content');
+  const state = { forms: [], destinations: [], stock: null };
+  let selectedCode = SCI_FORM_META.some((m) => m.code === focus) ? focus : SCI_FORM_META[0].code;
+
+  function badge(status) {
+    if (status === 'approved') return '<span class="badge green">Approved</span>';
+    if (status === 'rejected') return '<span class="badge red">Rejected</span>';
+    return '<span class="badge amber">Pending</span>';
+  }
+
+  function documentLink(form) {
+    return form.document
+      ? `<a class="file-link" href="${storageFileUrl(form.document)}" target="_blank">${esc(form.documentName || 'View File')}</a>`
+      : '-';
+  }
+
+  /*
+  SCI OFFICIAL-FORM PAGE HELPERS (9720880) - tableTitle / initItemsGrid / collectGrid COMMENTED OUT for now.
+
+  function tableTitle(code) {
+    return {
+      SCI34: 'Items disposed of / sold',
+      SCI43: 'Items to be transferred',
+      SCI53: 'Requirement of Items / Material',
+      SCI15: 'Offer of Items / Material in Donation',
+      SCI76: 'Items issued - Book Debit Adjustment',
+      SCI45: 'Articles examined for Condemnation'
+    }[code] || 'Items / Material';
+  }
+
+  function initItemsGrid(containerId, cols, hasRegister, registerItems, itemOptions) {
+    const items = document.getElementById(containerId);
+    const addBtn = document.getElementById(containerId === 'sciItemsRepl' ? 'sciAddItemRepl' : 'sciAddItem');
+    if (!items || !addBtn) return;
+    const updateCalc = (row) => {
+      const qty = row.querySelector('.sci-num[data-col="qty"]');
+      const rate = row.querySelector('.sci-num[data-col="rate"]');
+      const tot = row.querySelector('.sci-calc');
+      if (!qty || !rate || !tot) return;
+      const v = (Number(qty.value) || 0) * (Number(rate.value) || 0);
+      tot.value = v ? Number(v.toFixed(2)) : '';
+    };
+    const syncUnit = (row) => {
+      if (!hasRegister) return;
+      const sel = row.querySelector('.sci-item-name');
+      const unit = row.querySelector('.sci-unit');
+      const reg = registerItems.find((r) => r.item === sel.value);
+      unit.textContent = reg && reg.unit ? reg.unit : '';
+    };
+    const addRow = () => {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = itemRowHtml(cols, hasRegister, itemOptions);
+      const row = wrap.firstElementChild;
+      items.appendChild(row);
+      syncUnit(row);
+    };
+    addRow();
+    items.addEventListener('click', (e) => {
+      const del = e.target.closest('.btn-del');
+      const rows = items.querySelectorAll('.sci-item-row');
+      if (del && rows.length > 1) del.closest('.sci-item-row').remove();
+    });
+    items.addEventListener('input', (e) => {
+      const row = e.target.closest('.sci-item-row');
+      if (!row) return;
+      if (hasRegister && e.target.classList.contains('sci-item-name')) syncUnit(row);
+      if (e.target.matches('.sci-num[data-col="qty"], .sci-num[data-col="rate"]')) updateCalc(row);
+    });
+    addBtn.addEventListener('click', addRow);
+  }
+
+  function collectGrid(containerId, cols) {
+    const rows = Array.from(document.getElementById(containerId).querySelectorAll('.sci-item-row'));
+    return rows.map((row) => {
+      const out = {};
+      cols.forEach((c) => {
+        if (c.type === 'name') { const el = row.querySelector('.sci-item-name'); out.name = (el.value || el.textContent || '').trim(); return; }
+        if (c.type === 'unit') { const el = row.querySelector('.sci-unit'); out.unit = (el.value || el.textContent || '').trim(); return; }
+        if (c.type === 'calc') { const el = row.querySelector('.sci-calc'); out.totalCost = Number(el.value) || null; return; }
+        const el = row.querySelector('[data-col="' + c.key + '"]');
+        if (!el) return;
+        const v = (el.value || '').trim();
+        out[c.key] = c.type === 'number' ? (v === '' ? null : Number(v)) : v;
+      });
+      return out;
+    }).filter((r) => (r.name || '').trim() && (r.qty == null || Number(r.qty) > 0));
+  }
+
+END SCI PAGE HELPERS */
+
+  async function load() {
+    [state.forms, state.destinations, state.stock] = await Promise.all([fetchSCIForms(), fetchDestinations(), fetchStock()]);
+    render();
+  }
+
+  function render() {
+    content.innerHTML = `
+      <div class="logo-banner">
+        <div>
+          <h2>SCI Forms</h2>
+          <p>Submit and manage SCI form submissions with document attachments.</p>
+        </div>
+        <span class="badge ${isAdmin() ? 'green' : 'navy'}" style="font-size:13px;padding:6px 14px">${esc(isAdmin() ? 'ADMIN REVIEW' : 'FORM SUBMISSION')}</span>
+      </div>
+      <div class="sci-editor" id="sciEditor"></div>
+      <div class="card" id="sciRecentCard" style="padding:0">
+        <div class="reg-toolbar" style="margin:0;border:none;border-bottom:1px solid var(--line);box-shadow:none;border-radius:0">
+          <div class="rt-row">
+            <div><h3 style="margin:0 0 2px">Recent Submissions</h3><span class="hint">Your submitted SCI forms${isAdmin() ? ' and forms awaiting review' : ''}.</span></div>
+            <div class="rt-right">
+              <span class="rt-count" id="sciRecentCount"></span>
+              <button class="btn sm" id="sci_export_recent" type="button">Export Excel</button>
+              <a class="btn sm" href="#/log">Open Forms Log</a>
+            </div>
+          </div>
+        </div>
+        <div class="table-wrap" style="box-shadow:none;border:none" id="sciMyTable"></div>
+      </div>
+    `;
+    document.getElementById('sci_export_recent').addEventListener('click', async (event) => {
+      event.target.disabled = true;
+      try { await downloadSCIForms(); toast('SCI forms exported to Excel'); }
+      catch (err) { toast(err.message, true); }
+      event.target.disabled = false;
+    });
+    renderEditor();
+    renderSubmissions();
+  }
+
+  function renderEditor() {
+    const form = SCI_FORM_META.find((item) => item.code === selectedCode) || SCI_FORM_META[0];
+    const me = getUser();
+    const today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    const userCentreId = typeof me.id === 'number' ? me.id : null;
+    const centreStock = userCentreId && state.stock ? (state.stock.stock[userCentreId] || null) : null;
+    const registerItems = centreStock ? Object.keys(centreStock).sort((a, b) => a.localeCompare(b)).map((item) => ({ item, qty: Number(centreStock[item]) || 0, unit: (state.stock.unit[userCentreId] || {})[item] || '' })) : [];
+    const hasRegister = registerItems.length > 0;
+    const itemOptions = registerItems.map((r) => `<option value="${esc(r.item)}">${esc(r.item)} (in register: ${r.qty}${r.unit ? ' ' + esc(r.unit) : ''})</option>`).join('');
+    const rowTemplate = hasRegister
+      ? `
+      <div class="sci-item-row">
+        <select class="sci-item-name" title="Item from the centre stock register">${itemOptions}</select>
+        <div class="sci-qty-wrap"><input class="sci-item-qty" type="number" min="1" placeholder="Qty" title="Quantity for this item"></div>
+        <span class="sci-item-unit"></span>
+        <button type="button" class="btn-del" title="Remove this item" aria-label="Remove item"></button>
+      </div>`
+      : `
+      <div class="sci-item-row">
+        <input class="sci-item-name" type="text" placeholder="Item / material name" title="Item or material name" list="sciManualItems">
+        <div class="sci-qty-wrap"><input class="sci-item-qty" type="number" min="1" placeholder="Qty" title="Quantity for this item"></div>
+        <input class="sci-item-unit" type="text" placeholder="Unit" title="Unit, e.g. pcs / kg / mtr">
+        <button type="button" class="btn-del" title="Remove this item" aria-label="Remove item"></button>
+      </div>`;
+    // SCI official-format builder (9720880) - commented out:
+    // const cols = form.code === 'SCI45' ? ITEM_COLS.SCI45c : (ITEM_COLS[form.code] || ITEM_COLS.SCI43);
+    // const destOptions = state.destinations.map((centre) => `<option value="${esc(centre.id)}">${esc(centre.name)} (${esc(centre.type)})</option>`).join('');
+    // const oreq = { me, today, centres: state.destinations };
+    const destinationOptions = visibleCentres(state.destinations).map((centre) => `<option value="${esc(centre.id)}">${esc(centre.name)} (${esc(centre.type)})</option>`).join('');
+
+    document.getElementById('sciEditor').innerHTML = `
+      <div class="sci-meta-bar reg-toolbar" style="margin-bottom:14px">
+        <div class="sci-meta"><span>Date: <b>${today}</b></span><span>Satsang Place / Centre: <b>${esc(me.centreName || '-')}</b></span><span>Form No.: <b>${form.code}</b></span></div>
+        <span class="rt-right"><span class="badge navy">Fill like the paper form, then upload the signed hardcopy</span></span>
+      </div>
+      <div class="card" style="padding:0">
+        <div class="sci-section-head">
+          <div>
+            <h3>${form.code} - ${esc(form.title)}</h3>
+            <p>${esc(form.hint)}</p>
+          </div>
+        </div>
+        <form id="sciSubmitForm" class="sci-form-body">
+            <div class="sci-section">
+            <div class="sci-sec-title">Sewadar Details</div>
+            <div class="sci-grid">
+              <div class="field"><label>1. Sewadar Name (in block letters)</label><input id="sci_sewadar" type="text" maxlength="200" required placeholder="Full name"></div>
+              <div class="field"><label>2. Sewadar Badge No.</label><input id="sci_badge" type="text" maxlength="12" minlength="12" pattern="[A-Za-z0-9]{12}" required placeholder="e.g. AB12CD34EF56" autocomplete="off"></div>
+              <div class="field"><label>Approval No.</label><input id="sci_approval" type="text" maxlength="40" placeholder="Approval number for this form" title="Approval number printed on the approved form"></div>
+              ${form.code === 'SCI43' ? `<div class="field"><label>3. Destination Centre</label><select id="sci_destination" required><option value="">- select destination centre -</option>${destinationOptions}</select></div>` : ''}
+              ${form.code === 'SCI34' ? '<div class="field"><label>3. Sale Proceeds Amount</label><input id="sci_amount" type="number" min="0" step="0.01" required placeholder="0.00"></div>' : ''}
+            </div>
+          </div>
+          <div class="sci-section">
+            <div class="sci-sec-title">Items / Material${hasRegister ? " (from this centre's stock register)" : ''}</div>
+            <datalist id="sciManualItems">${state.stock && state.stock.items ? state.stock.items.map((i) => `<option value="${esc(i)}"></option>`).join('') : ''}</datalist>
+            <div class="sci-items" id="sciItems"></div>
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:4px">
+              <button type="button" class="btn sm" id="sciAddItem">+ Add another item</button>
+              <span class="hint">${hasRegister ? 'Pick the items from the stock register above and enter the quantity. The register balance is shown for reference.' : 'Enter item / material name, quantity and unit. Items are listed from the Item Master for quick entry.'}</span>
+            </div>
+            <div class="field full" style="margin-top:16px"><label>Description / serial numbers</label><textarea id="sci_details" placeholder="Serial numbers, condition, or notes if the items above are not enough"></textarea></div>
+          </div>
+          <div class="sci-section">
+            <div class="sci-sec-title">Remarks</div>
+            <textarea id="sci_remarks" placeholder="Additional information"></textarea>
+          </div>
+          <div class="sci-section">
+            <div class="sci-sec-title">Upload the filled hardcopy (${form.code} PDF)</div>
+            <input id="sci_document" type="file" accept="application/pdf,.pdf" required>
+            <span class="hint">SCAN the hardcopy you filled in the paper format and upload it here - PDF only, maximum 200 KB.</span>
+          </div>
+          <div class="sci-submit-bar">
+            <button type="submit" class="btn primary">Submit ${form.code}</button>
+            <span class="hint">The submission will be marked Pending for administrator review.</span>
+            <div class="sci-paper-sign">
+              <span>Prepared by: <span class="sig"></span></span>
+              <span>Verified by: <span class="sig"></span></span>
+              <span>Approved by / Administrator: <span class="sig"></span></span>
+            </div>
+          </div>
+        </form>
+      </div>
+    `;
+    // SCI official-format priming loop (9720880) - commented out:
+    // document.querySelectorAll('#sciSubmitForm [data-official]').forEach((el) => {
+    //   if (el.dataset.official === 'date' && !el.value) el.value = today;
+    //   if (el.dataset.official === 'placeName' && !el.value && me.centreName) el.value = me.centreName;
+    // });
+    const badgeInput = document.getElementById('sci_badge');
+    badgeInput.addEventListener('input', () => { badgeInput.value = badgeInput.value.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 12); });
+    {
+      const items = document.getElementById('sciItems');
+      const syncUnit = (row) => {
+        if (!hasRegister) return;
+        const sel = row.querySelector('.sci-item-name');
+        const unit = row.querySelector('.sci-item-unit');
+        const reg = registerItems.find((r) => r.item === sel.value);
+        unit.textContent = reg && reg.unit ? reg.unit : '';
+      };
+      const addRow = () => {
+        const wrap = document.createElement('div');
+        wrap.innerHTML = rowTemplate;
+        const row = wrap.firstElementChild;
+        items.appendChild(row);
+        syncUnit(row);
+      };
+      addRow();
+      items.addEventListener('click', (e) => {
+        const del = e.target.closest('.btn-del');
+        const rows = items.querySelectorAll('.sci-item-row');
+        if (del && rows.length > 1) del.closest('.sci-item-row').remove();
+      });
+      items.addEventListener('input', (e) => { if (hasRegister && e.target.classList.contains('sci-item-name')) syncUnit(e.target.closest('.sci-item-row')); });
+      document.getElementById('sciAddItem').addEventListener('click', addRow);
+    }
+    // SCI official-format grid wiring + destination prefill (9720880) - commented out:
+    // initItemsGrid('sciItems', cols, hasRegister, registerItems, itemOptions);
+    // if (form.code === 'SCI45') initItemsGrid('sciItemsRepl', ITEM_COLS.SCI45r, hasRegister, registerItems, itemOptions);
+    // const destSel = document.getElementById('sci_destination');
+    // if (destSel) destSel.addEventListener('change', () => {
+    //   const name = (state.destinations.find((c) => Number(c.id) === Number(destSel.value)) || {}).name || '';
+    //   ['reqPlace', 'reqPlace2', 'toPlace'].forEach((k) => {
+    //     const el = document.querySelector('[data-official="' + k + '"]');
+    //     if (el && !el.value && name) el.value = name;
+    //   });
+    // });
+    document.getElementById('sciSubmitForm').addEventListener('submit', submitForm);
+  }
+
+  async function submitForm(event) {
+    event.preventDefault();
+    try { requireWrite(); } catch (err) { return toast(err.message, true); }
+    const file = document.getElementById('sci_document').files[0];
+    const badgeInput = document.getElementById('sci_badge').value.trim().toUpperCase();
+    if (!/^[A-Z0-9]{12}$/.test(badgeInput)) return toast('Badge number must contain exactly 12 letters and numbers', true);
+    if (!file || file.size > 200 * 1024 || !/\.pdf$/i.test(file.name)) return toast('Choose a PDF no larger than 200 KB', true);
+    const button = event.target.querySelector('button[type="submit"]');
+    button.disabled = true;
+    const formMeta = SCI_FORM_META.find((m) => m.code === selectedCode) || SCI_FORM_META[0];
+    const me = getUser();
+    const centreId = typeof me.id === 'number' ? me.id : null;
+    const centreName = me.centreName || '';
+    const destEl = document.getElementById('sci_destination');
+    const destId = destEl && destEl.value ? Number(destEl.value) : null;
+    const destName = destId ? (state.destinations.find((c) => Number(c.id) === destId) || {}).name || '' : '';
+    // SCI official-format collection (9720880) - commented out:
+    // const cols = selectedCode === 'SCI45' ? ITEM_COLS.SCI45c : (ITEM_COLS[selectedCode] || ITEM_COLS.SCI43);
+    // const official = {};
+    // document.querySelectorAll('#sciSubmitForm [data-official]').forEach((el) => {
+    //   const k = el.dataset.official;
+    //   if (el.type === 'radio') { if (el.checked) official[k] = el.value; return; }
+    //   if (/amount|Rcpt/.test(k)) official[k] = (el.value || '') === '' ? null : Number(el.value);
+    //   else official[k] = el.value.trim();
+    // });
+    // const items = collectGrid('sciItems', cols);
+    // if (!items.length) { button.disabled = false; return toast('Enter at least one item and its quantity', true); }
+    // const quantity = items.reduce((a, r) => a + (Number(r.qty) || 0), 0);
+    // const replacement = selectedCode === 'SCI45' ? collectGrid('sciItemsRepl', ITEM_COLS.SCI45r) : [];
+    // const details = {
+    //   items,
+    //   replacement,
+    //   description: document.getElementById('sci_details').value.trim(),
+    //   approvalNo: (document.getElementById('sci_approval').value || '').trim(),
+    //   form: official
+    // };
+    // const amount = official.amount == null ? (official.amountCc == null ? null : Number(official.amountCc)) : Number(official.amount);
+    const amt = document.getElementById('sci_amount');
+    const sciItems = document.getElementById('sciItems');
+    let details, quantity;
+    {
+      const rows = Array.from(sciItems.querySelectorAll('.sci-item-row'));
+      const picked = rows.map((row) => {
+        const nameEl = row.querySelector('.sci-item-name');
+        const qtyEl = row.querySelector('.sci-item-qty');
+        const unitEl = row.querySelector('.sci-item-unit');
+        return {
+          name: (nameEl.value || '').trim(),
+          qty: Number(qtyEl.value) || 0,
+          unit: (unitEl.value || unitEl.textContent || '').trim()
+        };
+      }).filter((r) => r.name && r.qty > 0);
+      if (!picked.length) return toast('Select or enter at least one item and a quantity', true);
+      details = {
+        items: picked,
+        description: document.getElementById('sci_details').value.trim(),
+        approvalNo: (document.getElementById('sci_approval').value || '').trim()
+      };
+      quantity = picked.reduce((a, r) => a + r.qty, 0);
+    }
+    const storagePath = Date.now() + '_' + file.name;
+    try {
+      const { error: upErr } = await sb.storage.from('uploads').upload(storagePath, file, { contentType: 'application/pdf', cacheControl: '3600', upsert: false });
+      if (upErr) throw new Error('PDF upload failed: ' + upErr.message);
+      const { error: insErr } = await sb.from('sci_forms').insert({
+        formType: selectedCode,
+        formTitle: formMeta.title,
+        centreId,
+        centreName,
+        sewadarName: document.getElementById('sci_sewadar').value.trim(),
+        sewadarBadge: badgeInput,
+        details: details,
+        remarks: document.getElementById('sci_remarks').value.trim(),
+        quantity: quantity,
+        amount: amt && amt.value ? Number(amt.value) : null,
+        destinationCentreId: destId,
+        destinationCentreName: destName,
+        document: storagePath,
+        documentName: file.name,
+        status: 'pending'
+      });
+      if (insErr) throw new Error('Submission failed: ' + insErr.message);
+      toast(selectedCode + ' submitted for review');
+      await load();
+    } catch (err) { button.disabled = false; toast(err.message, true); }
+  }
+
+  function renderSubmissions() {
+    const table = document.getElementById('sciMyTable');
+    const count = document.getElementById('sciRecentCount');
+    if (count) count.textContent = state.forms.length ? state.forms.length + ' submission' + (state.forms.length === 1 ? '' : 's') : '';
+    table.innerHTML = `
+      <table>
+        <thead><tr><th>Date</th><th>Form</th><th>Centre</th><th>Sewadar</th><th>Badge</th><th>Approval No.</th><th>PDF</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody>${state.forms.length ? state.forms.slice(0, 20).map((form) => `<tr title="Click to open the full form" data-form-id="${esc(form.id)}">
+          <td>${esc((form.submittedAt || '').slice(0, 10))}</td>
+          <td><b>${esc(form.formType)}</b><br><small>${esc(form.formTitle)}</small></td>
+          <td>${esc(form.centreName)}</td>
+          <td>${esc(form.sewadarName)}</td>
+          <td class="mono">${esc(form.sewadarBadge)}</td>
+          <td>${esc((form.details && form.details.approvalNo) || '-')}</td>
+          <td>${documentLink(form)}</td>
+          <td>${badge(form.status)}</td>
+          <td>${isAdmin() && form.status === 'pending' ? `<button class="btn green sm" data-form-action="approve" data-id="${esc(form.id)}">Approve</button> <button class="btn red sm" data-form-action="reject" data-id="${esc(form.id)}">Reject</button>` : '-'}</td>
+        </tr>`).join('') : '<tr><td colspan="9" class="empty">No SCI forms submitted yet</td></tr>'}</tbody>
+      </table>
+      ${state.forms.length > 20 ? '<div style="padding:10px 14px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px"><b>Showing the 20 most recent submissions.</b> Open the Forms Log for the full list.</div>' : ''}
+    `;
+    table.onclick = (e) => {
+      if (e.target.closest('[data-form-action], a, button')) return;
+      const tr = e.target.closest('tr[data-form-id]');
+      if (!tr) return;
+      const form = state.forms.find((f) => String(f.id) === String(tr.dataset.formId));
+      if (form) openSCIFormDetail(form, load);
+    };
+    table.querySelectorAll('[data-form-action]').forEach((button) => button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        await updateFormStatus(button.dataset.id, button.dataset.formAction);
+        toast(button.dataset.formAction === 'approve' ? 'SCI form approved' : 'SCI form rejected');
+        load();
+      } catch (err) { button.disabled = false; toast(err.message, true); }
+    }));
+  }
+
+  load().catch((err) => toast(err.message, true));
+}
+
+/* =========================================================================
+   User Master page (superadmin only)
+   ========================================================================= */
+function renderUserMasterPage(user) {
+  document.body.classList.remove('login-page');
+  if (!isSuperAdmin()) { location.hash = '/dashboard'; return; }
+  const content = document.getElementById('content');
+  content.innerHTML = `
+    <div class="logo-banner">
+      <div>
+        <h2>User Master</h2>
+        <p>Create email IDs and passwords for read-only view and full-access CRUD accounts.</p>
+      </div>
+      <div class="sr-actions">
+        <span class="badge navy" style="font-size:13px;padding:6px 14px">SUPERADMIN</span>
+        <button class="btn primary" id="umAdd" title="Create a new login">+ Add User</button>
+      </div>
+    </div>
+    <div class="reg-toolbar">
+      <div class="rt-row">
+        <span class="ma-badge item">Users</span>
+        <input id="umSearch" type="text" placeholder="Search users by email, name, role or centre..." autocomplete="off">
+        <div class="rt-right"><span class="rt-count" id="umCount"></span></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="table-wrap">
+        <table class="ma-tbl dt">
+          <thead><tr><th>Email / Login ID</th><th>Name</th><th>Role</th><th style="text-align:left">Centre</th><th style="text-align:right">Actions</th></tr></thead>
+          <tbody id="umList"></tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  const q = (id) => document.getElementById(id);
+  let rows = [];
+  let centres = [];
+  let search = '';
+  const roleLabel = (role) => role === 'CENTRE' ? 'Centre' : role === 'VIEW' ? 'Viewer (Read-only)' : role === 'CRUD' ? 'CRUD (Full Access)' : role === 'SUPERADMIN' ? 'Superadmin' : role === 'ASO_VIEWER' ? 'ASO Viewer' : String(role || '-');
+
+  function renderRows() {
+    const term = search.trim().toLowerCase();
+    const list = rows.filter((r) => !term || [r.username, r.name, r.role, r.centreName].some((v) => String(v || '').toLowerCase().includes(term)));
+    q('umCount').textContent = rows.length ? `${list.length} of ${rows.length}` : '';
+    q('umList').innerHTML = list.length ? list.map((r) => {
+      const isCurrent = String(r.username).toLowerCase() === String((user && user.username) || '').toLowerCase();
+      const canDelete = r.role !== 'SUPERADMIN' && !isCurrent;
+      return `<tr>
+        <td><span class="item-code">${esc(r.username)}</span></td>
+        <td><span class="item-name">${esc(r.name)}</span></td>
+        <td><span class="ma-status ${r.role === 'CENTRE' ? 'sub' : 'on'}">${esc(roleLabel(r.role))}</span></td>
+        <td style="text-align:left">${r.centreName ? esc(r.centreName) : '<span style="color:var(--muted)">-</span>'}</td>
+        <td><div class="doc-row-actions" style="justify-content:flex-end">
+          <button class="btn sm" data-uact="password" data-username="${esc(r.username)}" data-name="${esc(r.name)}">Change Password</button>
+          ${canDelete ? `<button class="btn red sm" data-uact="delete" data-username="${esc(r.username)}" data-name="${esc(r.name)}">Delete</button>` : '<span style="color:var(--muted)">Protected</span>'}
+        </div></td>
+      </tr>`;
+    }).join('') : `<tr><td colspan="5" class="empty">${rows.length ? 'No users match your search.' : 'No users yet.'}</td></tr>`;
+  }
+
+  function load() {
+    return Promise.all([sb.rpc('admin_list_users'), fetchCenters()]).then(([res, centreRows]) => {
+      if (res.error) throw new Error(res.error.message);
+      rows = res.data || [];
+      centres = centreRows || [];
+      renderRows();
+    });
+  }
+
+  function openPasswordModal(username, name) {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal" style="width:min(460px,94vw);max-width:none">
+        <div class="modal-head">
+          <div>
+            <h3>Change Password</h3>
+            <p class="hint">Set a new password for ${esc(name)} (${esc(username)}). Password must be at least 6 characters.</p>
+          </div>
+          <button class="btn sm" id="upClose">Close</button>
+        </div>
+        <div class="modal-body">
+          <div class="modal-grid" style="margin-top:12px">
+            <div class="field full"><label>New Password *</label><input id="upPassword" type="password" placeholder="At least 6 characters" autocomplete="new-password"></div>
+            <div class="field full"><label>Confirm Password *</label><input id="upConfirm" type="password" placeholder="Repeat the new password" autocomplete="new-password"></div>
+          </div>
+          <div class="m-actions">
+            <button class="btn" id="upCancel">Cancel</button>
+            <button class="btn primary" id="upSave">Change Password</button>
+          </div>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    const n = (id) => overlay.querySelector('#' + id);
+    const close = () => { document.body.removeChild(overlay); document.removeEventListener('keydown', escClose, true); };
+    const escClose = (e) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', escClose, true);
+    n('upClose').addEventListener('click', close);
+    n('upCancel').addEventListener('click', close);
+    overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(); });
+    n('upSave').addEventListener('click', async () => {
+      const password = n('upPassword').value;
+      const confirmPassword = n('upConfirm').value;
+      if (password.length < 6) return toast('Password must be at least 6 characters', true);
+      if (password !== confirmPassword) return toast('Passwords do not match', true);
+      const btn = n('upSave');
+      btn.disabled = true;
+      try {
+        const { error } = await sb.rpc('admin_update_user_password', { p_username: username, p_new_password: password });
+        if (error) throw new Error(error.message);
+        toast('Password changed: ' + username);
+        close();
+        load().catch((err) => toast(err.message, true));
+      } catch (err) {
+        btn.disabled = false;
+        toast(err.message, true);
+      }
+    });
+    setTimeout(() => { try { n('upPassword').focus(); } catch (e) {} }, 60);
+  }
+
+  function openAddModal() {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal" style="width:min(520px,94vw);max-width:none">
+        <div class="modal-head">
+          <div>
+            <h3>New User</h3>
+            <p class="hint">Email ID is used for sign-in; short login IDs still work. Password must be at least 6 characters.</p>
+          </div>
+          <button class="btn sm" id="umClose">Close</button>
+        </div>
+        <div class="modal-body">
+          <div class="modal-grid" style="margin-top:12px">
+            <div class="field"><label>Email ID *</label><input id="umUsername" maxlength="120" placeholder="e.g. anurapanchal@gmail.com" autocomplete="off"></div>
+            <div class="field"><label>Password *</label><input id="umPassword" type="password" placeholder="At least 6 characters" autocomplete="new-password"></div>
+            <div class="field full"><label>Name *</label><input id="umName" maxlength="120" placeholder="Display name" autocomplete="off"></div>
+            <div class="field"><label>Role *</label><select id="umRole">
+              <option value="VIEW" selected>VIEW</option>
+              <option value="CRUD">CRUD</option>
+            </select></div>
+            <div class="field" id="umCentreField"><label>Centre *</label><select id="umCentre">
+              <option value="">Select centre</option>
+              ${visibleCentres(centres).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
+            </select></div>
+          </div>
+          <div class="m-actions">
+            <button class="btn" id="umCancel">Cancel</button>
+            <button class="btn primary" id="umSave">Create User</button>
+          </div>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    const n = (id) => overlay.querySelector('#' + id);
+    const close = () => { document.body.removeChild(overlay); document.removeEventListener('keydown', escClose, true); };
+    const escClose = (e) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', escClose, true);
+    n('umClose').addEventListener('click', close);
+    n('umCancel').addEventListener('click', close);
+    overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(); });
+    const syncCentre = () => { n('umCentreField').style.display = n('umRole').value === 'CENTRE' ? '' : 'none'; };
+    n('umRole').addEventListener('change', syncCentre);
+    syncCentre();
+    n('umSave').addEventListener('click', async () => {
+      const username = normalizeLoginId(n('umUsername').value);
+      const password = n('umPassword').value;
+      const name = n('umName').value.trim();
+      const role = n('umRole').value;
+      const centreId = role === 'CENTRE' ? n('umCentre').value : '';
+      if (!username) return toast('Enter a valid email address or login ID', true);
+      if (password.length < 6) return toast('Password must be at least 6 characters', true);
+      if (!name) return toast('Name is required', true);
+      if (role === 'CENTRE' && !centreId) return toast('Choose a centre', true);
+      const btn = n('umSave');
+      btn.disabled = true;
+      try {
+        const { error } = await sb.rpc('admin_create_user', {
+          p_username: username,
+          p_password: password,
+          p_name: name,
+          p_role: role,
+          p_centre_id: centreId ? Number(centreId) : null
+        });
+        if (error) throw new Error(error.message);
+        toast('User created: ' + username);
+        close();
+        load().catch((err) => toast(err.message, true));
+      } catch (err) {
+        btn.disabled = false;
+        toast(err.message, true);
+      }
+    });
+    setTimeout(() => { try { n('umUsername').focus(); } catch (e) {} }, 60);
+  }
+
+  q('umList').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-uact]');
+    if (!btn) return;
+    const username = btn.dataset.username;
+    const name = btn.dataset.name || username;
+    if (btn.dataset.uact === 'password') { openPasswordModal(username, name); return; }
+    if (btn.dataset.uact === 'delete') {
+      if (!confirm('Delete login "' + username + '"? This cannot be undone.')) return;
+      btn.disabled = true;
+      try {
+        const { error } = await sb.rpc('admin_delete_user', { p_username: username });
+        if (error) throw new Error(error.message);
+        toast('Login deleted: ' + username);
+        load().catch((err) => toast(err.message, true));
+      } catch (err) {
+        btn.disabled = false;
+        toast(err.message, true);
+      }
+    }
+  });
+  q('umAdd').addEventListener('click', openAddModal);
+  q('umSearch').addEventListener('input', (e) => { search = e.target.value; renderRows(); });
+  load().catch((err) => toast(err.message, true));
+}
+</script>
+</body>
+</html>
