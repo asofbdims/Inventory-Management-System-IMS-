@@ -769,11 +769,18 @@ function clearSession() {
 }
 function isAdmin() {
   const u = getUser();
-  return !!u && (u.id === 'superadmin' || u.role === 'admin' || u.type === 'ASO ADMIN' || u.type === 'CRUD');
+  return !!u && (u.id === 'superadmin' || u.role === 'admin' || u.type === 'ASO ADMIN' || u.type === 'CRUD' || u.type === 'ASO');
 }
 function isSuperAdmin() {
   const u = getUser();
   return !!u && u.id === 'superadmin';
+}
+function isAsoCrud() {
+  const u = getUser();
+  return !!u && (u.type === 'CRUD' || u.type === 'ASO' || u.type === 'ASO ADMIN' || (u.role === 'admin' && !isSuperAdmin()));
+}
+function canSeeAudit() {
+  return isSuperAdmin() || isAsoCrud();
 }
 function isViewer() {
   const u = getUser();
@@ -866,7 +873,7 @@ async function fetchStockRegister() {
 
 async function createStockRegisterEntry(f) {
   requireWrite();
-  const { error } = await sb.from('stock_register').insert({
+  const payload = {
     centreId: Number(f.centreId),
     item: String(f.item || '').trim(),
     pageNo: String(f.pageNo || '').trim(),
@@ -880,14 +887,18 @@ async function createStockRegisterEntry(f) {
     sciFormId: f.sciFormId || null,
     sciData: f.sciData || {},
     verifiedBy: (getUser() && getUser().name) || ''
-  });
+  };
+  if (f.sciPdfPath) { payload.sciPdfPath = String(f.sciPdfPath); payload.sciPdfName = String(f.sciPdfName || ''); }
+  const { error } = await sb.from('stock_register').insert(payload);
   if (error) throw new Error(error.message);
 }
 
 async function clearStockRegister() {
   requireWrite();
   const { error } = await sb.from('stock_register').delete().gt('id', 0);
-  if (error) throw new Error(error.message);
+  if (error) {
+    throw new Error(error.message || 'Failed to clear stock register. You may need superadmin privileges.');
+  }
   alert('All stock register entries cleared from all centres');
   loadStockRegister();
 }
@@ -895,12 +906,16 @@ async function clearStockRegister() {
 async function setStockToZero() {
   requireWrite();
   const { error } = await sb.from('stock_register').update({ qtyA: 0, qtyB: 0 });
-  if (error) throw new Error(error.message || 'Failed to set stock to zero.');
+  if (error) {
+    throw new Error(error.message || 'Failed to set stock to zero.');
+  }
   const { error: e2 } = await sb.from('stock_items').update({ quantity: 0 });
   if (e2) throw new Error(e2.message || 'Failed to update stock items.');
   alert('All stock set to zero from all centres');
   loadStockRegister();
 }
+
+
 
 async function updateStockRegisterEntry(id, f) {
   requireWrite();
@@ -916,6 +931,8 @@ async function updateStockRegisterEntry(id, f) {
     sciFormId: f.sciFormId || null,
     sciData: f.sciData || {}
   };
+  if (f.sciPdfPath != null) patch.sciPdfPath = String(f.sciPdfPath || '');
+  if (f.sciPdfName != null) patch.sciPdfName = String(f.sciPdfName || '');
   const { error } = await sb.from('stock_register').update(patch).eq('id', Number(id));
   if (error) throw new Error(error.message);
 }
@@ -935,7 +952,7 @@ async function addStockItem(name) {
 
 function formatItemCode(n) {
   const num = Number(n) || 0;
-  return 'ITM-' + (num < 1000 ? String(num).padStart(3, '0') : String(num));
+  return String(num).padStart(3, '0');
 }
 
 function itemClassificationForScope(scope) {
@@ -955,7 +972,8 @@ async function nextItemCode() {
     if (error) throw new Error(error.message);
     if (!data || !data.length) break;
     data.forEach((r) => {
-      const m = /^ITM-(\d+)$/i.exec(String(r.code || '').trim());
+      const raw = String(r.code || '').trim();
+      const m = /^(?:ITM-)?(\d+)$/i.exec(raw);
       if (m) max = Math.max(max, Number(m[1]));
     });
     if (data.length < pageSize) break;
@@ -968,7 +986,7 @@ async function fetchItemsFull() {
   const pageSize = 1000;
   for (let offset = 0; ; offset += pageSize) {
     const { data, error } = await sb.from('items')
-      .select('id, name, code, standardName, description, category, subcategory, brand, unit, isWireCable, cableLength, connectivity, classification, is_sensitive, createdAt')
+      .select('id, name, code, standardName, description, category, brand, unit, isWireCable, cableLength, connectivity, classification, is_sensitive, price, createdAt, createdBy, createdByName')
       .order('name', { ascending: true })
       .range(offset, offset + pageSize - 1);
     if (error) throw new Error(error.message);
@@ -985,17 +1003,33 @@ function itemFieldsPayload(fields) {
   if (fields.classification !== undefined) payload.classification = String(fields.classification || '').trim();
   if (fields.is_sensitive !== undefined) payload.is_sensitive = !!fields.is_sensitive;
   if (fields.isWireCable !== undefined) payload.isWireCable = !!fields.isWireCable;
-  ['standardName', 'description', 'category', 'subcategory', 'brand', 'unit', 'cableLength', 'connectivity'].forEach((k) => {
+  ['standardName', 'description', 'category', 'brand', 'unit', 'cableLength', 'connectivity'].forEach((k) => {
     if (fields[k] !== undefined) payload[k] = String(fields[k] || '').trim();
   });
+  if (fields.price !== undefined && fields.price !== '') payload.price = Number(fields.price);
+  if (fields.price === '' || fields.price === null) payload.price = null;
   return payload;
+}
+
+async function ensureAuthId() {
+  const u = getUser() || {};
+  if (u.authId) return u;
+  try {
+    const { data } = await sb.auth.getSession();
+    const id = data && data.session && data.session.user && data.session.user.id;
+    if (id) { u.authId = id; safeStorageSet('sms_user', JSON.stringify(u)); }
+  } catch (e) {}
+  return u;
 }
 
 async function createStockItem(fields) {
   requireWrite();
   const payload = itemFieldsPayload(fields);
-  if (!payload.code) payload.code = await nextItemCode();
+  payload.code = await nextItemCode(); // sequential
   if (!payload.classification) payload.classification = 'general';
+  const me = await ensureAuthId();
+  if (me.authId) payload.createdBy = me.authId;
+  if (me.name) payload.createdByName = me.name;
   const { error } = await sb.from('items').insert(payload);
   if (error) throw new Error(error.message);
 }
@@ -1762,8 +1796,7 @@ const GROUPS = [
               </button>
               <div class="user-drop" id="userDrop" role="menu">
                 <div class="ud-head"><b>${esc(user.name)}</b><span>${esc(admin ? 'Administrator' : (isViewer() ? 'ASO Viewer' : (user.type || 'Centre')))}</span></div>
-                ${isSuperAdmin() ? `<button class="ud-item yellow" id="clearStockBtn" type="button" role="menuitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/path><rect x="3" y="6" width="18" height="14" rx="2" ry="2"/><line x1="16" y1="8" x2="8" y2="8"/><line x1="16" y1="12" x2="8" y2="12"/></svg>Clear Stock Register</button>
-                <button class="ud-item green" id="setStockZeroBtn" type="button" role="menuitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M0 0h24v24H0V0zm17 2-5 5 1.414 1.414L7 6l5-5.04-.028-5-5L4.24 3.95l1.414-1.414L17 10l-5 5 1.414 1.414z"/></svg>Set Stock to Zero</button>` : ''}
+
                 <button class="ud-item red" id="logoutBtn" type="button" role="menuitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>Sign out</button>
               </div>
             </div>
@@ -1788,30 +1821,6 @@ const GROUPS = [
     });
     document.addEventListener('click', () => { userDrop.classList.remove('open'); userBtn.setAttribute('aria-expanded', 'false'); });
     userDrop.addEventListener('click', (e) => e.stopPropagation());
-  }
-    const clearStockBtn = app.querySelector('#clearStockBtn');
-  if (clearStockBtn) {
-    clearStockBtn.addEventListener('click', async () => {
-      if (confirm('Are you sure you want to clear ALL stock register entries from every centre? This cannot be undone.')) {
-        try {
-          await clearStockRegister();
-        } catch (err) {
-          toast(err.message || 'Failed to clear stock register', true);
-        }
-      }
-    });
-  }
-  const setStockZeroBtn = app.querySelector('#setStockZeroBtn');
-  if (setStockZeroBtn) {
-    setStockZeroBtn.addEventListener('click', async () => {
-      if (confirm('Are you sure you want to set ALL stock to zero from every centre? This cannot be undone.')) {
-        try {
-          await setStockToZero();
-        } catch (err) {
-          toast(err.message || 'Failed to set stock to zero', true);
-        }
-      }
-    });
   }
   const shellEl = app.querySelector('.shell');
   const sideToggle = app.querySelector('#sideToggle');
@@ -2502,13 +2511,9 @@ function renderStockPage(user, routeParams) {
   const state = { centers: [], items: [], stock: {}, units: {}, entries: [] };
   let anchorId = null;
   let selectedCenter = null;
-  let diffFilter = 'clean';
-  /* NOTE (2026-09-29): 98 'difference' entries (A != B) are dummy/test stock.
-     Hidden by default: diffFilter starts as 'clean' so only the 2,336 clean
-     entries show. Data is NOT deleted - the DB is intact. To bring the 98
-     rows back into default view, change the line above to:
-       let diffFilter = null;  */
+  let diffFilter = null; // show all by default (difference filter can be applied by user)
   let skipCurrentCentre = null;
+  let didSetDefaultCentre = false;
   let page = 0;
   let pageSize = 10;
   const canDeleteReg = function () { return isAdmin(); }();
@@ -2659,6 +2664,16 @@ function renderStockPage(user, routeParams) {
     state.stock = stockData.stock;
     state.units = stockData.unit;
     state.entries = entries;
+    if (!didSetDefaultCentre) {
+      const me = getUser() || {};
+      if (isSuperAdmin()) {
+        const ahq = (centers || []).find((c) => String(c.name || '').trim().toUpperCase() === 'AHQ');
+        skipCurrentCentre = ahq ? String(ahq.id) : null;
+      } else if (me.centreId != null) {
+        skipCurrentCentre = String(me.centreId);
+      }
+      didSetDefaultCentre = true;
+    }
     render();
   }
 
@@ -2756,7 +2771,7 @@ function renderStockPage(user, routeParams) {
         ${`<span class="reg-pill">Centre : ${esc(centreSel.name)}<button data-clearf="centre" title="Remove filter">x</button></span>`}
       </div>` : ''}
       <!-- DIFF PILL COMMENTED OUT: filter locked to "No difference" (see code note near diffFilter default). 
-           ${diffFilter != null ? `<span class="reg-pill">Filter : No difference</span>` : ''} -->
+           ${diffFilter === 'clean' ? `<span class=\"reg-pill\">Filter : No difference<button data-clearf=\"diff\" title=\"Remove filter\">x</button></span>` : (diffFilter === 'diff' ? `<span class=\"reg-pill\">Filter : Difference only<button data-clearf=\"diff\" title=\"Remove filter\">x</button></span>` : '')} -->
       <div class="table-wrap">
                 <table class="stock-table reg-table dt">
           <thead>${theadHtml()}</thead>
@@ -2806,19 +2821,23 @@ function renderStockPage(user, routeParams) {
       render();
     }));
     content.querySelectorAll('.reg-filter').forEach((b) => b.addEventListener('click', () => {
-      diffFilter = 'clean';
+      const v = b.dataset.diff;
+      diffFilter = (v === 'diff') ? 'diff' : (v === 'clean' ? 'clean' : null);
       page = 0;
       render();
     }));
     content.querySelectorAll('[data-clearf]').forEach((b) => b.addEventListener('click', () => {
       if (b.dataset.clearf === 'centre') skipCurrentCentre = null;
+      if (b.dataset.clearf === 'diff') diffFilter = null;
       page = 0;
       render();
     }));
     const btnSearchStock = content.querySelector('#btnSearchStock');
     if (btnSearchStock) btnSearchStock.addEventListener('click', () => openStockSearch());
+    const regDiff = content.querySelector('#regDiff');
+    if (regDiff) regDiff.addEventListener('change', () => { diffFilter = regDiff.value === 'all' ? null : regDiff.value; page = 0; render(); });
     const btnClear = content.querySelector('#btnClear');
-    if (btnClear) btnClear.addEventListener('click', () => { skipCurrentCentre = null; page = 0; render(); });
+    if (btnClear) btnClear.addEventListener('click', () => { skipCurrentCentre = null; diffFilter = null; page = 0; render(); });
     const pgSize = content.querySelector('#pgSize');
     if (pgSize) pgSize.addEventListener('change', () => { pageSize = Number(pgSize.value) || 10; page = 0; render(); });
     content.querySelectorAll('.pg-btn').forEach((b) => b.addEventListener('click', () => {
@@ -3014,6 +3033,7 @@ function renderStockPage(user, routeParams) {
               <select id="rm_item">${state.items.map((it) => `<option value="${esc(it)}"${entry && entry.item === it ? ' selected' : ''}>${esc(it)}</option>`).join('') || '<option value="">(no items yet)</option>'}</select>
             </div>
             <div class="field"><label>SCI Form No. <span style="color:var(--red)">*</span></label><select id="rm_sciFormType" required><option value=""${sciFormType ? '' : ' selected'}>Select SCI form</option><option value="SCI15"${sciFormType === 'SCI15' ? ' selected' : ''}>SCI15</option><option value="SCI43"${sciFormType === 'SCI43' ? ' selected' : ''}>SCI43</option><option value="SCI34"${sciFormType === 'SCI34' ? ' selected' : ''}>SCI34</option><option value="SCI76"${sciFormType === 'SCI76' ? ' selected' : ''}>SCI76</option><option value="SCI53"${sciFormType === 'SCI53' ? ' selected' : ''}>SCI53</option><option value="SCI45"${sciFormType === 'SCI45' ? ' selected' : ''}>SCI45</option></select></div>
+            <div class="field full"><label>SCI Form PDF (optional, max 3 MB)</label><input id="rm_sciPdf" type="file" accept="application/pdf,.pdf"><div class="hint" id="rm_sciPdfHint">${entry && entry.sciPdfName ? `Current: ${esc(entry.sciPdfName)}` : 'Upload scanned PDF if available.'}</div></div>
             <div class="field"><label for="rm_unit">Unit <span style="color:var(--red)">*</span></label>${unitSelectHtml(entry ? entry.unit || unitOf(entry.centreId, entry.item) : '', 'rm_unit', 'required')}</div>
             <div class="field"><label>Approval Number</label><input id="rm_appr" placeholder="e.g. ARD/2026/001" value="${esc(entry ? entry.approvalNo || '' : '')}"></div>
             <div class="field"><label>Approval Date</label><input type="date" id="rm_adate" value="${esc(entry && entry.approvalDate ? entry.approvalDate.slice(0, 10) : new Date().toISOString().slice(0, 10))}"></div>
@@ -3061,12 +3081,18 @@ function renderStockPage(user, routeParams) {
       const unit = escTe('rm_unit')();
       const approvalNo = escTe('rm_appr')();
       const approvalDate = n('rm_adate').value || null;
+      const pdfFile = n('rm_sciPdf').files && n('rm_sciPdf').files[0];
       if (!cid) return toast('Please select a centre', true);
       if (!it) return toast('Please select an item', true);
       if (!selectedSciForm) return toast('Please select SCI form', true);
       if (!unit) return toast('Please select unit', true);
       if (!approvalNo) return toast('Please enter approval number', true);
       if (!approvalDate) return toast('Please select approval date', true);
+      if (pdfFile) {
+        const isPdf = pdfFile.type === 'application/pdf' || /\.pdf$/i.test(pdfFile.name || '');
+        if (!isPdf) return toast('SCI form upload must be a PDF file', true);
+        if (pdfFile.size > 3 * 1024 * 1024) return toast('SCI form PDF must be 3 MB or smaller', true);
+      }
       const qtyB = Math.max(0, Number(n('rm_qtyB').value) || 0);
       const qtyA = Math.max(0, Number(n('rm_qtyA').value) || 0);
       const fields = {
@@ -3081,10 +3107,20 @@ function renderStockPage(user, routeParams) {
         reason: entry ? entry.reason || '' : '',
         remarks: escTe('rm_remarks')(),
         sciFormId: null,
-        sciData: { formType: selectedSciForm }
+        sciData: { formType: selectedSciForm },
+        sciPdfPath: entry ? (entry.sciPdfPath || '') : '',
+        sciPdfName: entry ? (entry.sciPdfName || '') : ''
       };
       n('rmSave').disabled = true;
       try {
+        if (pdfFile) {
+          const safeName = String(pdfFile.name || 'sci-form.pdf').replace(/[^a-zA-Z0-9._-]+/g, '_');
+          const storagePath = 'sci-pdf/' + Date.now() + '-' + Math.random().toString(36).slice(2,8) + '-' + safeName;
+          const { error: upErr } = await sb.storage.from('uploads').upload(storagePath, pdfFile, { contentType: 'application/pdf', cacheControl: '3600', upsert: false });
+          if (upErr) throw new Error('PDF upload failed: ' + upErr.message);
+          fields.sciPdfPath = storagePath;
+          fields.sciPdfName = pdfFile.name || safeName;
+        }
         if (entry) await updateStockRegisterEntry(entry.id, fields);
         else await createStockRegisterEntry(fields);
         let applied = false;
@@ -3507,7 +3543,7 @@ function renderMastersPage(user, focus) {
         if (first !== itemLetter) return false;
       }
       if (!term) return true;
-      return (r.name || '').toLowerCase().includes(term) || (r.code || '').toLowerCase().includes(term) || (r.category || '').toLowerCase().includes(term) || (r.subcategory || '').toLowerCase().includes(term) || (r.brand || '').toLowerCase().includes(term);
+      return (r.name || '').toLowerCase().includes(term) || (r.code || '').toLowerCase().includes(term) || (r.category || '').toLowerCase().includes(term) || (r.brand || '').toLowerCase().includes(term) || (r.createdByName || '').toLowerCase().includes(term);
     });
   }
 
@@ -3545,8 +3581,9 @@ function renderMastersPage(user, focus) {
       { key: 'connectivity', label: 'Connectivity', sortable: true }
     ] : []),
     { key: 'category', label: 'Category', sortable: true },
-    { key: 'subcategory', label: 'Subcategory', sortable: true },
+    { key: 'price', label: 'Price', sortable: true },
     { key: 'brand', label: 'Brand', sortable: true },
+    ...(canSeeAudit() ? [{ key: 'createdByName', label: 'Added By', sortable: true }] : []),
     { key: 'createdAt', label: 'Created Date', sortable: true },
     { key: 'actions', label: '', sortable: false, cls: 'col-sticky' }
   ];
@@ -3561,14 +3598,16 @@ function renderMastersPage(user, focus) {
         <td><span class="item-plain">${r.isWireCable ? 'Yes' : 'No'}</span></td>
         <td><span class="item-plain">${esc(r.cableLength || '-')}</span></td>
         <td><span class="item-plain">${esc(r.connectivity || '-')}</span></td>` : '';
+    const auditCell = canSeeAudit() ? `<td><span class="item-plain">${esc(r.createdByName || '-')}</span></td>` : '';
+    const price = (r.price === null || r.price === undefined || r.price === '') ? '-' : ('?' + Number(r.price).toLocaleString('en-IN'));
     return `<tr>
-        <td><span class="item-code">${esc(r.code || 'ITM-###')}</span></td>
+        <td><span class="item-code">${esc(r.code || '###')}</span></td>
         <td><span class="item-name">${esc(r.name)}</span></td>${avCells}
         <td><span class="item-plain">${esc(r.category || '-')}</span></td>
-        <td><span class="item-plain">${esc(r.subcategory || '-')}</span></td>
-        <td><span class="item-plain">${esc(r.brand || '-')}</span></td>
+        <td><span class="item-plain">${esc(price)}</span></td>
+        <td><span class="item-plain">${esc(r.brand || '-')}</span></td>${auditCell}
         <td><span class="ma-created">${r.createdAt ? esc(String(r.createdAt).slice(0, 10)) : '-'}</span></td>
-        <td class="col-sticky"><div class="doc-row-actions"><button class="btn sm" data-act="edit" data-id="${r.id}">Edit</button><button class="btn red sm" data-act="del" data-id="${r.id}">Delete</button></div></td>
+        <td class="col-sticky"><div class="doc-row-actions"><button class="btn sm" data-act="edit" data-id="${r.id}">Edit</button>${isSuperAdmin() || isAsoCrud() ? `<button class="btn red sm" data-act="del" data-id="${r.id}">Delete</button>` : ''}</div></td>
       </tr>`;
   }
 
@@ -3604,8 +3643,8 @@ function renderMastersPage(user, focus) {
         return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
       };
       const avHeader = avItemScope ? ['Unit', 'Wire / Cable', 'Cable Length', 'Connectivity'] : [];
-      const rows = filteredItems().map((r) => [r.code || 'ITM-###', r.name || '', ...(avItemScope ? [r.unit || '', r.isWireCable ? 'Yes' : 'No', r.cableLength || '', r.connectivity || ''] : []), r.category || '', r.subcategory || '', r.brand || '', r.createdAt ? String(r.createdAt).slice(0, 10) : '']);
-      const header = ['Code', 'Item Name', ...avHeader, 'Category', 'Subcategory', 'Brand', 'Created Date'];
+      const rows = filteredItems().map((r) => [r.code || '', r.name || '', ...(avItemScope ? [r.unit || '', r.isWireCable ? 'Yes' : 'No', r.cableLength || '', r.connectivity || ''] : []), r.category || '', (r.price ?? ''), r.brand || '', ...(canSeeAudit() ? [r.createdByName || ''] : []), r.createdAt ? String(r.createdAt).slice(0, 10) : '']);
+      const header = ['Code', 'Item Name', ...avHeader, 'Category', 'Price', 'Brand', ...(canSeeAudit() ? ['Added By'] : []), 'Created Date'];
       const csv = [header.map(csvCell).join(',')].concat(rows.map((r) => r.map(csvCell).join(','))).join('\r\n');
       const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
       const url = URL.createObjectURL(blob);
@@ -3686,7 +3725,7 @@ function renderMastersPage(user, focus) {
             <h3>${isEdit ? 'Edit Item' : 'Add New Item'}</h3>
             <p class="hint">${isEdit
               ? `Editing <b>${esc(record.name)}</b>${record.code ? ' (' + esc(record.code) + ')' : ''} - created ${record.createdAt ? esc(String(record.createdAt).slice(0, 10)) : 'unknown'}`
-              : 'New catalogue entry gets an auto-generated item code (ITM-###).'}</p>
+              : 'New catalogue entry gets an auto sequential item code (001, 002, 003...). Capital item = more than ?2000, General item = less than ?2000.'}</p>
           </div>
           <button class="btn sm" id="imClose">Close</button>
         </div>
@@ -3704,8 +3743,13 @@ function renderMastersPage(user, focus) {
           <div class="modal-sec">
             <div class="modal-sec-title">Classification</div>
             <div class="modal-grid">
-              <div class="field"><label for="imCategory">Category</label><input id="imCategory" type="text" maxlength="100" placeholder="e.g. Electronics" value="${esc(itemVal(record, 'category'))}"></div>
-              <div class="field"><label for="imSub">Subcategory (optional)</label><input id="imSub" type="text" maxlength="100" placeholder="e.g. Audio" value="${esc(itemVal(record, 'subcategory'))}"></div>
+              <div class="field"><label for="imCategory">Category</label>
+                <select id="imCategory">
+                  ${(() => { const v = String(itemVal(record,'category')||'').toLowerCase(); const opts=[['General','General Item (Less than ?2000)'],['Capital','Capital Item (More than ?2000)']]; return opts.map(([val,label])=>`<option value="${val}"${v===val.toLowerCase()?' selected':''}>${label}</option>`).join('') + (v && !['general','capital'].includes(v) ? `<option value="${esc(itemVal(record,'category'))}" selected>${esc(itemVal(record,'category'))}</option>` : ''); })()}
+                </select>
+                <div class="hint">Capital Item: more than ?2000. General Item: less than ?2000.</div>
+              </div>
+              <div class="field"><label for="imPrice">Price (optional)</label><input id="imPrice" type="number" min="0" step="0.01" placeholder="e.g. 2500" value="${esc(itemVal(record, 'price'))}"></div>
               <div class="field"><label for="imBrand">Brand</label><input id="imBrand" type="text" maxlength="100" placeholder="e.g. Sony" value="${esc(itemVal(record, 'brand'))}"></div>
             </div>
           </div>
@@ -3746,11 +3790,15 @@ function renderMastersPage(user, focus) {
     let existingId = null;
 
     const collect = () => {
+      const scopeCls = itemClassificationForScope(scope || '');
+      const priceRaw = field('#imPrice') ? field('#imPrice').value.trim() : '';
       const f = {
         name: field('#imName').value.trim(),
         category: field('#imCategory').value.trim(),
-        subcategory: field('#imSub').value.trim(),
-        brand: field('#imBrand').value.trim()
+        brand: field('#imBrand').value.trim(),
+        classification: scopeCls.classification,
+        is_sensitive: scopeCls.is_sensitive,
+        price: priceRaw
       };
       if (wireEl) {
         f.unit = field('#imUnit').value.trim();
@@ -3766,7 +3814,7 @@ function renderMastersPage(user, focus) {
       nameEl.value = m.name || '';
       nameEl.readOnly = true;
       field('#imCategory').value = m.category || '';
-      field('#imSub').value = m.subcategory || '';
+      if (field('#imPrice')) field('#imPrice').value = (m.price ?? '') === '' ? '' : String(m.price);
       field('#imBrand').value = m.brand || '';
       if (wireEl) {
         field('#imUnit').value = m.unit || '';
@@ -3881,7 +3929,7 @@ function renderMastersPage(user, focus) {
     const me = getUser() || {};
     docList.innerHTML = list.map((d) => {
       const mine = !!(me.authId && d.createdBy && String(d.createdBy) === String(me.authId));
-      const canDelete = isSuperAdmin() || mine;
+      const canDelete = isSuperAdmin() || isAsoCrud(); // centre users cannot delete document master docs
       return `
       <tr>
         <td><span class="item-code">${esc(d.docNo || 'DOC-###')}</span></td>
@@ -3899,14 +3947,6 @@ function renderMastersPage(user, focus) {
     }).join('');
   }
 
-  async function ensureAuthId() {
-    const u = getUser();
-    if (!u || u.authId) return u;
-    const { data } = await sb.auth.getSession();
-    const id = data && data.session && data.session.user && data.session.user.id;
-    if (id) { u.authId = id; safeStorageSet('sms_user', JSON.stringify(u)); }
-    return u;
-  }
 
   function loadDocs() {
     return ensureAuthId().then(() => fetchDocuments()).then(async (rows) => {
@@ -4761,7 +4801,7 @@ function renderUserMasterPage(user) {
     <div class="logo-banner">
       <div>
         <h2>User Master</h2>
-        <p>Create email IDs and passwords for read-only view and full-access CRUD accounts.</p>
+        <p>Create email IDs and passwords for ASO, centre, and admin accounts.</p>
       </div>
       <div class="sr-actions">
         <span class="badge navy" style="font-size:13px;padding:6px 14px">SUPERADMIN</span>
@@ -4789,11 +4829,20 @@ function renderUserMasterPage(user) {
   let rows = [];
   let centres = [];
   let search = '';
-  const roleLabel = (role) => role === 'CENTRE' ? 'Centre' : role === 'VIEW' ? 'Viewer (Read-only)' : role === 'CRUD' ? 'CRUD (Full Access)' : role === 'SUPERADMIN' ? 'Superadmin' : role === 'ASO_VIEWER' ? 'ASO Viewer' : String(role || '-');
+  const roleLabel = (role, userType) => {
+    const t = String(userType || '').toUpperCase();
+    if (t === 'CENTRE ADMIN') return 'Centre Admin';
+    if (t === 'CENTRE USER') return 'Centre User';
+    if (role === 'CENTRE') return 'Centre User';
+    if (role === 'VIEW' || t === 'ASO VIEWER' || t === 'VIEW') return 'ASO Viewer';
+    if (role === 'CRUD' || t === 'ASO' || t === 'CRUD') return 'ASO';
+    if (role === 'SUPERADMIN') return 'Super Admin';
+    return String(userType || role || '-');
+  };
 
   function renderRows() {
     const term = search.trim().toLowerCase();
-    const list = rows.filter((r) => !term || [r.username, r.name, r.role, r.centreName].some((v) => String(v || '').toLowerCase().includes(term)));
+    const list = rows.filter((r) => !term || [r.username, r.name, r.role, r.userType, r.centreName].some((v) => String(v || '').toLowerCase().includes(term)));
     q('umCount').textContent = rows.length ? `${list.length} of ${rows.length}` : '';
     q('umList').innerHTML = list.length ? list.map((r) => {
       const isCurrent = String(r.username).toLowerCase() === String((user && user.username) || '').toLowerCase();
@@ -4801,7 +4850,7 @@ function renderUserMasterPage(user) {
       return `<tr>
         <td><span class="item-code">${esc(r.username)}</span></td>
         <td><span class="item-name">${esc(r.name)}</span></td>
-        <td><span class="ma-status ${r.role === 'CENTRE' ? 'sub' : 'on'}">${esc(roleLabel(r.role))}</span></td>
+        <td><span class="ma-status ${r.role === 'CENTRE' ? 'sub' : 'on'}">${esc(roleLabel(r.role, r.userType))}</span></td>
         <td style="text-align:left">${r.centreName ? esc(r.centreName) : '<span style="color:var(--muted)">-</span>'}</td>
         <td><div class="doc-row-actions" style="justify-content:flex-end">
           <button class="btn sm" data-uact="password" data-username="${esc(r.username)}" data-name="${esc(r.name)}">Change Password</button>
@@ -4875,28 +4924,36 @@ function renderUserMasterPage(user) {
   function openAddModal() {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
+    const centreOptions = ['<option value="">Select centre</option>'].concat(visibleCentres(centres).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`)).join('');
     overlay.innerHTML = `
-      <div class="modal" style="width:min(520px,94vw);max-width:none">
+      <div class="modal" style="width:min(560px,94vw);max-width:none">
         <div class="modal-head">
           <div>
             <h3>New User</h3>
-            <p class="hint">Email ID is used for sign-in; short login IDs still work. Password must be at least 6 characters.</p>
+            <p class="hint">Create a login. Badge No. is optional for now. Password is auto-filled and can be copied.</p>
           </div>
           <button class="btn sm" id="umClose">Close</button>
         </div>
         <div class="modal-body">
           <div class="modal-grid" style="margin-top:12px">
-            <div class="field"><label>Email ID *</label><input id="umUsername" maxlength="120" placeholder="e.g. anurapanchal@gmail.com" autocomplete="off"></div>
-            <div class="field"><label>Password *</label><input id="umPassword" type="password" placeholder="At least 6 characters" autocomplete="new-password"></div>
+            <div class="field"><label>Email ID / Login ID *</label><input id="umUsername" maxlength="120" placeholder="e.g. name@example.com" autocomplete="off"></div>
+            <div class="field"><label>Badge No. (optional)</label><input id="umBadge" maxlength="40" placeholder="Badge number" autocomplete="off"></div>
             <div class="field full"><label>Name *</label><input id="umName" maxlength="120" placeholder="Display name" autocomplete="off"></div>
             <div class="field"><label>Role *</label><select id="umRole">
-              <option value="VIEW" selected>VIEW</option>
-              <option value="CRUD">CRUD</option>
+              <option value="ASO">ASO</option>
+              <option value="ASO_VIEWER">ASO Viewer</option>
+              <option value="CENTRE_USER">Centre User</option>
+              <option value="CENTRE_ADMIN">Centre Admin</option>
+              <option value="SUPERADMIN">Super Admin</option>
             </select></div>
-            <div class="field" id="umCentreField"><label>Centre *</label><select id="umCentre">
-              <option value="">Select centre</option>
-              ${visibleCentres(centres).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
-            </select></div>
+            <div class="field" id="umCentreField"><label>Centre *</label><select id="umCentre">${centreOptions}</select></div>
+            <div class="field full"><label>Password *</label>
+              <div style="display:flex;gap:8px;align-items:center">
+                <input id="umPassword" type="text" placeholder="Auto generated" autocomplete="new-password" style="flex:1">
+                <button class="btn sm" id="umGenPass" type="button">Regenerate</button>
+                <button class="btn sm" id="umCopyPass" type="button">Copy</button>
+              </div>
+            </div>
           </div>
           <div class="m-actions">
             <button class="btn" id="umCancel">Cancel</button>
@@ -4912,19 +4969,68 @@ function renderUserMasterPage(user) {
     n('umClose').addEventListener('click', close);
     n('umCancel').addEventListener('click', close);
     overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(); });
-    const syncCentre = () => { n('umCentreField').style.display = n('umRole').value === 'CENTRE' ? '' : 'none'; };
+    const centreNameFor = () => { const c = centres.find((x) => String(x.id) === String(n('umCentre').value)); return c ? String(c.name || '') : ''; };
+    const makePass = () => {
+      const base = centreNameFor().replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 3).padEnd(3, 'X');
+      const digits = String(Math.floor(1000 + Math.random() * 9000));
+      n('umPassword').value = base + digits;
+    };
+    const syncCentre = () => {
+      const role = n('umRole').value;
+      const needsCentre = role === 'CENTRE_USER' || role === 'CENTRE_ADMIN';
+      n('umCentreField').style.display = needsCentre ? '' : 'none';
+      if (needsCentre && !n('umPassword').dataset.touched) makePass();
+    };
     n('umRole').addEventListener('change', syncCentre);
-    syncCentre();
+    n('umCentre').addEventListener('change', () => { if (!n('umPassword').dataset.touched) makePass(); });
+    n('umPassword').addEventListener('input', () => { n('umPassword').dataset.touched = '1'; });
+    n('umGenPass').addEventListener('click', () => { n('umPassword').dataset.touched = ''; makePass(); });
+    n('umCopyPass').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(n('umPassword').value || ''); toast('Copied to clipboard ? ready to share on WhatsApp.'); }
+      catch (err) { toast('Could not copy password', true); }
+    });
+    syncCentre(); makePass();
+
+    const showSuccess = (payload) => {
+      const msg = `User Created Successfully\nName: ${payload.name}\nEmail: ${payload.username}\nBadge No.: ${payload.badge || '-'}\nCentre: ${payload.centreName || '-'}\nRole: ${payload.roleLabel}\nPassword: ${payload.password}\nCreated: ${payload.created}`;
+      const m = document.createElement('div');
+      m.className = 'modal-overlay';
+      m.innerHTML = `
+        <div class="modal" style="width:min(560px,94vw);max-width:none">
+          <div class="modal-head"><div><h3>User Created Successfully</h3><p class="hint">Share these credentials securely.</p></div><button class="btn sm" id="usClose">Close</button></div>
+          <div class="modal-body">
+            <div class="card" style="background:var(--bg);white-space:pre-wrap;line-height:1.7;font-size:13px" id="usText">${esc(msg)}</div>
+            <p class="hint" id="usNote" style="margin-top:10px"></p>
+            <div class="m-actions">
+              <button class="btn" id="usCopy">Copy All (WhatsApp)</button>
+              <button class="btn primary" id="usAnother">Add Another</button>
+              <button class="btn" id="usDone">Close</button>
+            </div>
+          </div>
+        </div>`;
+      document.body.appendChild(m);
+      const x = (id) => m.querySelector('#'+id);
+      const closeM = () => { if (m.parentNode) m.parentNode.removeChild(m); };
+      x('usClose').onclick = closeM; x('usDone').onclick = closeM;
+      m.addEventListener('mousedown', (ev) => { if (ev.target === m) closeM(); });
+      x('usCopy').onclick = async () => { try { await navigator.clipboard.writeText(msg); x('usNote').textContent = 'Copied to clipboard ? ready to share on WhatsApp.'; toast('Copied to clipboard ? ready to share on WhatsApp.'); } catch (err) { toast('Could not copy', true); } };
+      x('usAnother').onclick = () => { closeM(); openAddModal(); };
+    };
+
     n('umSave').addEventListener('click', async () => {
       const username = normalizeLoginId(n('umUsername').value);
       const password = n('umPassword').value;
       const name = n('umName').value.trim();
-      const role = n('umRole').value;
-      const centreId = role === 'CENTRE' ? n('umCentre').value : '';
+      const roleUi = n('umRole').value;
+      const badge = n('umBadge').value.trim();
+      const centreId = (roleUi === 'CENTRE_USER' || roleUi === 'CENTRE_ADMIN') ? n('umCentre').value : '';
+      const centreName = centreId ? centreNameFor() : '';
       if (!username) return toast('Enter a valid email address or login ID', true);
       if (password.length < 6) return toast('Password must be at least 6 characters', true);
       if (!name) return toast('Name is required', true);
-      if (role === 'CENTRE' && !centreId) return toast('Choose a centre', true);
+      if ((roleUi === 'CENTRE_USER' || roleUi === 'CENTRE_ADMIN') && !centreId) return toast('Choose a centre', true);
+
+      const roleLabelMap = { ASO:'ASO', ASO_VIEWER:'ASO Viewer', CENTRE_USER:'Centre User', CENTRE_ADMIN:'Centre Admin', SUPERADMIN:'Super Admin' };
       const btn = n('umSave');
       btn.disabled = true;
       try {
@@ -4932,12 +5038,13 @@ function renderUserMasterPage(user) {
           p_username: username,
           p_password: password,
           p_name: name,
-          p_role: role,
+          p_role: roleUi,
           p_centre_id: centreId ? Number(centreId) : null
         });
         if (error) throw new Error(error.message);
-        toast('User created: ' + username);
+        const created = new Date().toLocaleString();
         close();
+        showSuccess({ name, username, badge, centreName, roleLabel: roleUi === 'ASO' ? 'ASO' : roleUi === 'ASO_VIEWER' ? 'ASO Viewer' : roleUi === 'CENTRE_USER' ? 'Centre User' : roleUi === 'CENTRE_ADMIN' ? 'Centre Admin' : 'Super Admin', password, created });
         load().catch((err) => toast(err.message, true));
       } catch (err) {
         btn.disabled = false;
