@@ -128,6 +128,7 @@ alter table public.centres add column if not exists "createdByName" text not nul
 
 -- Document delete: only superadmin or ASO/CRUD (not centre users)
 drop policy if exists "documents_delete" on public.documents;
+drop policy if exists "documents_delete_own_or_admin" on public.documents;
 create policy "documents_delete" on public.documents for delete to authenticated
 using (
   exists (
