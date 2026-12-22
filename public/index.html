@@ -4946,7 +4946,7 @@ function renderUserMasterPage(user) {
               <option value="CENTRE_ADMIN">Centre Admin</option>
               <option value="SUPERADMIN">Super Admin</option>
             </select></div>
-            <div class="field" id="umCentreField"><label>Centre *</label><select id="umCentre">${centreOptions}</select></div>
+            <div class="field" id="umCentreField"><label>Centre</label><select id="umCentre">${centreOptions}</select></div>
             <div class="field full"><label>Password *</label>
               <div style="display:flex;gap:8px;align-items:center">
                 <input id="umPassword" type="text" placeholder="Auto generated" autocomplete="new-password" style="flex:1">
@@ -4978,8 +4978,9 @@ function renderUserMasterPage(user) {
     const syncCentre = () => {
       const role = n('umRole').value;
       const needsCentre = role === 'CENTRE_USER' || role === 'CENTRE_ADMIN';
-      n('umCentreField').style.display = needsCentre ? '' : 'none';
-      if (needsCentre && !n('umPassword').dataset.touched) makePass();
+      n('umCentreField').style.display = '';
+      n('umCentreField').querySelector('label').textContent = needsCentre ? 'Centre *' : 'Centre';
+      if (!n('umPassword').dataset.touched) makePass();
     };
     n('umRole').addEventListener('change', syncCentre);
     n('umCentre').addEventListener('change', () => { if (!n('umPassword').dataset.touched) makePass(); });
@@ -5023,7 +5024,7 @@ function renderUserMasterPage(user) {
       const name = n('umName').value.trim();
       const roleUi = n('umRole').value;
       const badge = n('umBadge').value.trim();
-      const centreId = (roleUi === 'CENTRE_USER' || roleUi === 'CENTRE_ADMIN') ? n('umCentre').value : '';
+      const centreId = n('umCentre').value || '';
       const centreName = centreId ? centreNameFor() : '';
       if (!username) return toast('Enter a valid email address or login ID', true);
       if (password.length < 6) return toast('Password must be at least 6 characters', true);
