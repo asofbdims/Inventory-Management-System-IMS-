@@ -1964,7 +1964,6 @@ function renderDashboardPage(user, routeParams) {
   document.body.classList.remove('login-page');
   const content = document.getElementById('content');
   let centers = [];
-  let allForms = [];
   let stockData = { items: [], stock: {}, unit: {} };
   let stockEntries = [];
   let pendingStockEntries = [];
@@ -1972,7 +1971,6 @@ function renderDashboardPage(user, routeParams) {
   let selectedStockId = selectedCentreId;
   let selectedStockMode = 'combined';
   let centreQuery = '';
-  let dashSort = { key: null, dir: 'asc' };
 
   function visibleCenterRows() { return visibleCentres(centers); }
 
@@ -2027,21 +2025,6 @@ function renderDashboardPage(user, routeParams) {
 
   function badge() { return '<span class="badge amber">Pending</span>'; }
 
-  function dashVal(f, k) {
-    switch (k) {
-      case 'date': return String(f.submittedAt || '');
-      case 'form': return String(f.formType || '').toLowerCase();
-      case 'centre': return String(f.centreName || '').toLowerCase();
-      case 'sewadar': return String(f.sewadarName || '').toLowerCase();
-      case 'badge': return String(f.sewadarBadge || '').toLowerCase();
-      case 'approval': return String((f.details && f.details.approvalNo) || '').toLowerCase();
-      case 'destination': return String(f.destinationCentreName || '').toLowerCase();
-      case 'amount': return Number(String(f.amount || '').replace(/[^0-9.-]/g, '')) || 0;
-      case 'status': return String(f.status || '');
-      default: return '';
-    }
-  }
-
   function renderCards() {
     return;
   }
@@ -2084,71 +2067,15 @@ function renderDashboardPage(user, routeParams) {
     host.querySelector('#dashClearStock').addEventListener('click', () => { selectedCentreId = null; selectedStockId = null; selectedStockMode = 'combined'; render(); });
   }
 
-  function renderFormList() {
-    const ids = scopedIds();
-    let forms = allForms.filter((f) => ids.has(String(f.centreId)) && String(f.status || '') === 'pending');
-    if (dashSort.key) {
-      const dir = dashSort.dir === 'asc' ? 1 : -1;
-      forms = forms.slice().sort((a, b) => {
-        const va = dashVal(a, dashSort.key); const vb = dashVal(b, dashSort.key);
-        if (va < vb) return -1 * dir;
-        if (va > vb) return 1 * dir;
-        return 0;
-      });
-    }
-    const table = document.getElementById('dashTable');
-    if (!forms.length) { table.innerHTML = ''; return; }
-    const dcols = [
-      ['date', 'Date'], ['form', 'Form'], ['centre', 'Centre'], ['sewadar', 'Sewadar'], ['badge', 'Badge No.'],
-      ['approval', 'Approval No.'], ['destination', 'Destination'], ['amount', 'Amount'], ['status', 'Status']
-    ];
-    const head = dcols.map(([k, label]) => {
-      const active = dashSort.key === k;
-      const ic = active ? (dashSort.dir === 'asc' ? '&#9650;' : '&#9660;') : '&#8645;';
-      return '<th><span class="th-label" data-sort="' + k + '">' + label + '<span class="sort-ic' + (active ? ' active' : '') + '">' + ic + '</span></span></th>';
-    }).join('');
-    table.innerHTML = `
-      <table class="dt">
-        <thead><tr>${head}</tr></thead>
-        <tbody>${forms.map((f) => `
-          <tr title="Click to open the full form" data-form-id="${esc(f.id)}">
-            <td>${esc((f.submittedAt || '').slice(0, 10))}</td>
-            <td><b>${esc(f.formType)}</b><br><small>${esc(f.formTitle || '')}</small></td>
-            <td>${esc(f.centreName)}</td>
-            <td>${esc(f.sewadarName)}</td>
-            <td class="mono">${esc(f.sewadarBadge)}</td>
-            <td>${esc((f.details && f.details.approvalNo) || '-')}</td>
-            <td>${esc(f.destinationCentreName || '-')}</td>
-            <td>${esc(f.amount || '-')}</td>
-            <td>${badge()}</td>
-          </tr>`).join('')}</tbody>
-      </table>`;
-    table.querySelectorAll('[data-sort]').forEach((el) => el.addEventListener('click', () => {
-      const k = el.dataset.sort;
-      if (dashSort.key === k) dashSort.dir = dashSort.dir === 'asc' ? 'desc' : 'asc';
-      else { dashSort.key = k; dashSort.dir = 'asc'; }
-      renderFormList();
-    }));
-    table.onclick = (e) => {
-      if (e.target.closest('a, button')) return;
-      const tr = e.target.closest('tr[data-form-id]');
-      if (!tr) return;
-      const form = allForms.find((f) => String(f.id) === String(tr.dataset.formId));
-      if (form) openSCIFormDetail(form, renderFormList);
-    };
-  }
-
   function render() {
     const title = isReadOnly() ? 'Read-only Viewer Dashboard' : isAdmin() ? 'Main ASO Admin Dashboard' : isViewer() ? 'ASO Viewer Dashboard' : ((user && user.name) || 'Dashboard');
     content.innerHTML = `
       <div class="logo-banner">
         <div>
           <h2>${esc(title)}</h2>
-          <p>Centre stock overview, pending SCI approvals, and recent centre stock entries.</p>
+          <p>Centre stock overview, pending stock additions, and recent centre stock entries.</p>
         </div>
       </div>
-      <div class="card" style="margin-bottom:12px"><h3>Pending Approvals</h3></div>
-      <div class="table-wrap" style="margin-bottom:18px"><div id="dashTable"></div></div>
       <div class="card" style="margin-bottom:12px"><h3>Pending Stock Additions</h3></div>
       <div class="table-wrap" style="margin-bottom:18px"><div id="dashPendingStock"></div></div>
       <div class="card" style="margin-bottom:12px"><h3>Recent Stock Entries (All Centres)</h3></div>
@@ -2162,7 +2089,6 @@ function renderDashboardPage(user, routeParams) {
     document.getElementById('dashCentreSearch').addEventListener('input', (e) => { centreQuery = e.target.value; renderCards(); });
     renderCards();
     renderStockPanel();
-    renderFormList();
     renderPendingStock();
     renderStockEntries();
   }
@@ -2228,9 +2154,8 @@ function renderDashboardPage(user, routeParams) {
   }
 
   async function load() {
-    const [centerRows, forms, stock, entries, pending] = await Promise.all([fetchCenters(), fetchSCIForms('status=pending'), fetchStock(), fetchStockRegister().catch(() => []), fetchPendingStockEntries().catch(() => [])]);
+    const [centerRows, stock, entries, pending] = await Promise.all([fetchCenters(), fetchStock(), fetchStockRegister().catch(() => []), fetchPendingStockEntries().catch(() => [])]);
     centers = centerRows;
-    allForms = forms;
     stockData = stock;
     stockEntries = Array.isArray(entries) ? entries : [];
     pendingStockEntries = Array.isArray(pending) ? pending : [];
@@ -4865,64 +4790,6 @@ END SCI PAGE HELPERS */
 /* =========================================================================
    User Master page (superadmin only)
    ========================================================================= */
-const SEWADAR_BADGES = [
-  ['FB5978GA0001', 'DAKSH VERMA'],
-  ['FB5978GA0002', 'BALJEET SINGH'],
-  ['FB5978GA0003', 'KISHORE CHAND SAINI'],
-  ['FB5978GA0004', 'RUCHIR GULATI'],
-  ['FB5978GA0005', 'SUNIL ARORA'],
-  ['FB5978GA0006', 'JAGJEET PAUL SINGH'],
-  ['FB5978GA0007', 'SUNIL SAINI'],
-  ['FB5978GA0008', 'DAVINDER RATRA'],
-  ['FB5978GA0009', 'RAMAN KUMAR SHARMA'],
-  ['FB5978GA0010', 'SATISH KAPOOR'],
-  ['FB5978GA0011', 'JAGAT KUMAR'],
-  ['FB5978GA0012', 'SANDEEP CHHABRA'],
-  ['FB5978GA0013', 'YOGESH KUMAR'],
-  ['FB5978GA0014', 'SACHIN AHUJA'],
-  ['FB5978GA0015', 'DHAN SINGH BHADANA'],
-  ['FB5978GA0016', 'ROHIT VERMA'],
-  ['FB5978GA0017', 'HIMANSHU AHUJA'],
-  ['FB5978GA0018', 'RAJU TANWAR'],
-  ['FB5978GA0019', 'KULBHUSHAN KUMAR'],
-  ['FB5978GA0020', 'PRINCE AZAD'],
-  ['FB5978GA0021', 'TILAK RAJ SOHAL'],
-  ['FB5978GA0022', 'HEMRAJ SAINI'],
-  ['FB5978GA0023', 'PHOOL SINGH SAINI'],
-  ['FB5978GA0024', 'RAJEEV SHARMA'],
-  ['FB5978GA0025', 'DHARMINDER SINGH'],
-  ['FB5978GA0026', 'RAVI KUMAR NASSA'],
-  ['FB5978GA0027', 'DEEPAK AGNIHOTRI'],
-  ['FB5978GA0028', 'MANOJ MAKHIJA'],
-  ['FB5978GA0029', 'PARVEEN BHATIA'],
-  ['FB5978GA0030', 'PAWAN SHARMA'],
-  ['FB5978GA0031', 'GAGAN KUMAR NARANG'],
-  ['FB5978GA0032', 'MANDHEER KUMAR'],
-  ['FB5978GA0033', 'JITIN NAGPAL'],
-  ['FB5978GA0034', 'TRILOK CHAND'],
-  ['FB5978GA0035', 'HITESH MAKHIJA'],
-  ['FB5978GA0036', 'SUNIL AHUJA'],
-  ['FB5978GA0037', 'JITENDER VERMA'],
-  ['FB5978GA0038', 'MUKESH SHARMA'],
-  ['FB5978GA0039', 'PANKAJ KUMAR'],
-  ['FB5978GA0040', 'GAGAN GERA'],
-  ['FB5978GA0041', 'NEERAJ'],
-  ['FB5978GA0043', 'KARAN PAL SINGH'],
-  ['FB5978GA0044', 'NITIN DUDEJA'],
-  ['FB5978GA0045', 'VASHISHTH KUMAR TIWARI'],
-  ['FB5978GA0046', 'PREM KUMAR KALRA'],
-  ['FB5978GA0047', 'GOPAL SHARMA'],
-  ['FB5978GA0048', 'RAKESH CHANDRA'],
-  ['FB5978GA0049', 'SANJAY KUMAR'],
-  ['FB5978GA0050', 'RAM GARIB'],
-  ['FB5978GA0051', 'DEEPAK'],
-  ['FB5978GA0052', 'ANIL KUMAR'],
-  ['FB5978GA0053', 'TARUN KUMAR'],
-  ['FB5978GA0054', 'SURENDER KUMAR'],
-  ['FB5978GA0055', 'HARMOHAN'],
-  ['FB5978GA0056', 'SATISH KUMAR ARORA']
-];
-
 function renderUserMasterPage(user) {
   document.body.classList.remove('login-page');
   if (!isSuperAdmin()) { location.hash = '/dashboard'; return; }
@@ -5061,14 +4928,14 @@ function renderUserMasterPage(user) {
         <div class="modal-head">
           <div>
             <h3>New User</h3>
-            <p class="hint">Create a login. Badge No. is required; password uses the last 4 digits of the badge.</p>
+            <p class="hint">Create a login. Badge No. is required (CAPITAL LETTERS only); password uses the last 4 digits of the badge.</p>
           </div>
           <button class="btn sm" id="umClose">Close</button>
         </div>
         <div class="modal-body">
           <div class="modal-grid" style="margin-top:12px">
             <div class="field"><label>Email ID / Login ID *</label><input id="umUsername" maxlength="120" placeholder="e.g. name@example.com" autocomplete="off"></div>
-            <div class="field"><label>Badge No. *</label><input id="umBadge" list="umBadgeList" maxlength="40" placeholder="e.g. FB5978GA0001" autocomplete="off"><datalist id="umBadgeList">${SEWADAR_BADGES.map(([b, nm]) => `<option value="${esc(b)}">${esc(nm)}</option>`).join('')}</datalist></div>
+            <div class="field"><label>Badge No. * (CAPITALS only)</label><input id="umBadge" maxlength="40" placeholder="e.g. FB5978GA0001" autocomplete="off" style="text-transform:uppercase"></div>
             <div class="field full"><label>Name *</label><input id="umName" maxlength="120" placeholder="Display name" autocomplete="off"></div>
             <div class="field"><label>Role *</label><select id="umRole">
               <option value="ASO">ASO</option>
@@ -5086,13 +4953,6 @@ function renderUserMasterPage(user) {
               </div>
             </div>
           </div>
-          <details style="margin-top:12px">
-            <summary style="cursor:pointer;font-size:12px;color:var(--muted)">Badge directory (${SEWADAR_BADGES.length} sewadars) - click a row to fill badge number</summary>
-            <div class="table-wrap" style="max-height:180px;overflow:auto;margin-top:8px">
-              <table class="dt"><thead><tr><th>Badge_Number</th><th>Sewadar_Name</th></tr></thead>
-              <tbody>${SEWADAR_BADGES.map(([b, nm]) => `<tr style="cursor:pointer" data-badge="${esc(b)}" data-name="${esc(nm)}"><td class="mono">${esc(b)}</td><td>${esc(nm)}</td></tr>`).join('')}</tbody></table>
-            </div>
-          </details>
           <div class="m-actions">
             <button class="btn" id="umCancel">Cancel</button>
             <button class="btn primary" id="umSave">Create User</button>
@@ -5123,11 +4983,13 @@ function renderUserMasterPage(user) {
     };
     n('umRole').addEventListener('change', syncCentre);
     n('umCentre').addEventListener('change', () => { if (!n('umPassword').dataset.touched) makePass(); });
-    n('umBadge').addEventListener('input', () => { if (!n('umPassword').dataset.touched) makePass(); });
-    overlay.querySelectorAll('tr[data-badge]').forEach((tr) => tr.addEventListener('click', () => {
-      n('umBadge').value = tr.dataset.badge;
-      n('umBadge').dispatchEvent(new Event('input'));
-    }));
+    n('umBadge').addEventListener('input', () => {
+      const el = n('umBadge');
+      const pos = el.selectionStart;
+      el.value = el.value.toUpperCase();
+      try { el.setSelectionRange(pos, pos); } catch (e) {}
+      if (!n('umPassword').dataset.touched) makePass();
+    });
     n('umPassword').addEventListener('input', () => { n('umPassword').dataset.touched = '1'; });
     n('umGenPass').addEventListener('click', () => { n('umPassword').dataset.touched = ''; makePass(); });
     n('umCopyPass').addEventListener('click', async () => {
@@ -5167,7 +5029,7 @@ function renderUserMasterPage(user) {
       const password = n('umPassword').value;
       const name = n('umName').value.trim();
       const roleUi = n('umRole').value;
-      const badge = n('umBadge').value.trim();
+      const badge = n('umBadge').value.trim().toUpperCase();
       const centreId = n('umCentre').value || '';
       const centreName = centreId ? centreNameFor() : '';
       if (!username) return toast('Enter a valid email address or login ID', true);
