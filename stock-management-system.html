@@ -4928,14 +4928,14 @@ function renderUserMasterPage(user) {
         <div class="modal-head">
           <div>
             <h3>New User</h3>
-            <p class="hint">Create a login. Badge No. is required (CAPITAL LETTERS only); password uses the last 4 digits of the badge.</p>
+            <p class="hint">Create a login. Badge No. is required; password uses the last 4 digits of the badge.</p>
           </div>
           <button class="btn sm" id="umClose">Close</button>
         </div>
         <div class="modal-body">
           <div class="modal-grid" style="margin-top:12px">
             <div class="field"><label>Email ID / Login ID *</label><input id="umUsername" maxlength="120" placeholder="e.g. name@example.com" autocomplete="off"></div>
-            <div class="field"><label>Badge No. * (CAPITALS only)</label><input id="umBadge" maxlength="40" placeholder="e.g. FB5978GA0001" autocomplete="off" style="text-transform:uppercase"></div>
+            <div class="field"><label>Badge No. *</label><input id="umBadge" maxlength="40" placeholder="e.g. FB5978GA0001" autocomplete="off" style="text-transform:uppercase"></div>
             <div class="field full"><label>Name *</label><input id="umName" maxlength="120" placeholder="Display name" autocomplete="off"></div>
             <div class="field"><label>Role *</label><select id="umRole">
               <option value="ASO">ASO</option>
