@@ -2075,12 +2075,142 @@ function renderDashboardPage(user, routeParams) {
     return '<span class="badge amber">Pending</span>';
   }
 
+  function reportCell(e, key) {
+    const c = centers.find((x) => String(x.id) === String(e.centreId));
+    switch (key) {
+      case 'date': return entryDate(e) || '-';
+      case 'centre': return c ? c.name : (e.centreName || String(e.centreId || '-'));
+      case 'item': return e.item || '-';
+      case 'qtyA': return String(Number(e.qtyA) || 0);
+      case 'qtyB': return String(Number(e.qtyB) || 0);
+      case 'unit': return e.unit || '-';
+      case 'sci': return String((e.sciData && e.sciData.formType) || (e.sciFormId ? 'SCI' : '-'));
+      case 'pdf': return e.sciPdfName || (e.sciPdfPath ? 'View PDF' : '-');
+      case 'source': return e.source || 'Manual';
+      case 'status': return String(e.status || 'approved');
+      default: return '';
+    }
+  }
+
+  function reportSubtitle() {
+    const c = visibleCenterRows().find((x) => String(x.id) === String(reportCentre));
+    const parts = ['Centre: ' + (c ? c.name : 'All centres')];
+    if (reportFrom) parts.push('From: ' + reportFrom);
+    if (reportTo) parts.push('To: ' + reportTo);
+    return parts.join('  |  ');
+  }
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  function downloadDashboardReportExcel(rows, subtitle) {
+    const escH = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const headers = ['Date', 'Centre', 'Item', 'Qty A (Stock Register)', 'Qty B (Physical)', 'Unit', 'SCI Form', 'PDF', 'Source', 'Status'];
+    const keys = ['date', 'centre', 'item', 'qtyA', 'qtyB', 'unit', 'sci', 'pdf', 'source', 'status'];
+    const html = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"><style>table{border-collapse:collapse}th,td{border:1px solid #c9d2cd;padding:4px 7px;font-family:Arial;font-size:10pt;text-align:left}th{background:#E7F0EC;font-weight:bold}</style></head><body><h3>Reports - Recent Stock Activity</h3><p>${escH(subtitle)}</p><table><thead><tr>${headers.map((h) => `<th>${escH(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((e) => `<tr>${keys.map((k) => `<td>${escH(reportCell(e, k))}</td>`).join('')}</tr>`).join('')}</tbody></table></body></html>`;
+    downloadBlob(new Blob(['\ufeff' + html], { type: 'application/vnd.ms-excel;charset=utf-8;' }), 'reports-stock-activity.xls');
+    toast('Report exported as Excel');
+  }
+
+  function downloadDashboardReportPdf(rows, subtitle) {
+    const W = 595.28;
+    const H = 841.89;
+    const M = 28;
+    const cols = [
+      ['Date', 58, 'date'], ['Centre', 76, 'centre'], ['Item', 92, 'item'],
+      ['Qty A', 52, 'qtyA'], ['Qty B', 50, 'qtyB'], ['Unit', 34, 'unit'],
+      ['SCI Form', 40, 'sci'], ['PDF', 46, 'pdf'], ['Source', 48, 'source'], ['Status', 43, 'status']
+    ];
+    const tableW = cols.reduce((s, c) => s + c[1], 0);
+    const escPdf = (v) => String(v == null ? '' : v).replace(/[^\x20-\x7E]/g, '?').replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+    const fit = (v, w, size) => {
+      const str = String(v == null ? '' : v).replace(/[^\x20-\x7E]/g, '?');
+      const max = Math.max(2, Math.floor((w - 6) / (size * 0.52)));
+      return str.length > max ? str.slice(0, max - 1) + '.' : str;
+    };
+    const text = (x, y, s, size, font, color) => `BT /${font} ${size} Tf ${color} ${x} ${y} Td (${escPdf(s)}) Tj ET\n`;
+    const pages = [];
+    let stream = '';
+    let y = 0;
+    const drawHeader = () => {
+      let x = M;
+      stream += `0.91 0.94 0.92 rg ${x} ${y - 13} ${tableW} 16 re f\n`;
+      cols.forEach(([label, w]) => {
+        stream += text(x + 3, y - 8, fit(label, w, 7), 7, 'F2', '0.09 0.13 0.11 rg');
+        x += w;
+      });
+      y -= 16;
+    };
+    const newPage = () => {
+      stream = text(M, H - 40, 'Reports - Recent Stock Activity', 13, 'F2', '0.12 0.36 0.31 rg');
+      stream += text(M, H - 53, fit(subtitle, tableW, 8), 8, 'F1', '0.40 0.46 0.43 rg');
+      y = H - 70;
+      drawHeader();
+    };
+    newPage();
+    rows.forEach((e) => {
+      if (y < 48) { pages.push(stream); newPage(); }
+      let x = M;
+      stream += `1 1 1 rg ${x} ${y - 14} ${tableW} 15 re f\n`;
+      cols.forEach(([, w, key]) => {
+        stream += text(x + 3, y - 9, fit(reportCell(e, key), w, 7), 7, 'F1', '0.10 0.13 0.11 rg');
+        x += w;
+      });
+      stream += `0.88 0.91 0.89 RG 0.4 w ${M} ${y - 14} m ${M + tableW} ${y - 14} l S\n`;
+      y -= 15;
+    });
+    pages.push(stream);
+    const enc = new TextEncoder();
+    const objects = [];
+    const add = (body) => { objects.push(body); return objects.length; };
+    add('<< /Type /Catalog /Pages 2 0 R >>');
+    const kids = [];
+    for (let i = 0; i < pages.length; i++) kids.push(`${5 + i * 2} 0 R`);
+    add(`<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${pages.length} >>`);
+    add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+    add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+    for (let i = 0; i < pages.length; i++) {
+      const content = pages[i] + text(M, 28, `Page ${i + 1} of ${pages.length}  |  Qty A = Stock Register, Qty B = Physical`, 7, 'F1', '0.40 0.46 0.43 rg');
+      const contentObj = add(`<< /Length ${enc.encode(content).length} >>\nstream\n${content}\nendstream`);
+      add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentObj} 0 R >>`);
+    }
+    let pdf = '%PDF-1.4\n';
+    const offsets = [0];
+    objects.forEach((body, i) => {
+      offsets.push(enc.encode(pdf).length);
+      pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    });
+    const xrefStart = enc.encode(pdf).length;
+    pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i <= objects.length; i++) pdf += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+    pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
+    downloadBlob(new Blob([pdf], { type: 'application/pdf' }), 'reports-stock-activity.pdf');
+    toast('Report exported as PDF (A4 portrait)');
+  }
+
+  function reportRows() {
+    const ids = scopedIds();
+    return (stockEntries || [])
+      .filter((e) => ids.has(String(e.centreId)) && String(e.status || 'approved') === 'approved')
+      .filter((e) => reportCentre === 'all' || String(e.centreId) === String(reportCentre))
+      .filter((e) => inDateRange(entryDate(e), reportFrom, reportTo))
+      .sort((a, b) => entryDate(b).localeCompare(entryDate(a)) || Number(b.id || 0) - Number(a.id || 0));
+  }
+
   function render() {
     const tab = (view, label) => `<button type="button" data-dash-tab="${view}" style="background:none;border:none;border-bottom:3px solid ${dashView === view ? 'var(--primary)' : 'transparent'};color:${dashView === view ? 'var(--primary)' : 'var(--muted)'};padding:14px 6px;margin-bottom:-1px;font-size:16px;font-weight:700;cursor:pointer;white-space:nowrap">${label}</button>`;
     content.innerHTML = `
       <div style="display:flex;gap:28px;align-items:center;border-bottom:1px solid var(--line);margin-bottom:18px">
-        ${tab('pending', 'Pending')}
         ${tab('approved', 'Approved')}
+        ${tab('pending', 'Pending')}
         ${tab('rejected', 'Rejected')}
         ${tab('reports', 'Reports')}
       </div>
@@ -2102,6 +2232,13 @@ function renderDashboardPage(user, routeParams) {
             <div class="field" style="min-width:180px"><label>Centre</label><select id="dashReportCentre">${centreOptionsHtml(reportCentre)}</select></div>
             <div class="field"><label>From</label><input id="dashReportFrom" type="date" value="${esc(reportFrom)}"></div>
             <div class="field"><label>To</label><input id="dashReportTo" type="date" value="${esc(reportTo)}"></div>
+            <div class="dropdown">
+              <button class="btn sm" type="button" id="dashReportExport">Export &#9662;</button>
+              <div class="dropdown-menu" id="dashReportExportMenu">
+                <button type="button" id="dashExpPdf">Export as PDF (A4 Portrait)</button>
+                <button type="button" id="dashExpExcel">Export as Excel</button>
+              </div>
+            </div>
           </div>
         </div>
         <div class="table-wrap"><div id="dashStockEntries"></div></div>
@@ -2126,6 +2263,12 @@ function renderDashboardPage(user, routeParams) {
     document.getElementById('dashReportCentre').addEventListener('change', (e) => { reportCentre = e.target.value; renderStockEntries(); });
     document.getElementById('dashReportFrom').addEventListener('change', (e) => { reportFrom = e.target.value; renderStockEntries(); });
     document.getElementById('dashReportTo').addEventListener('change', (e) => { reportTo = e.target.value; renderStockEntries(); });
+    const expBtn = document.getElementById('dashReportExport');
+    const expMenu = document.getElementById('dashReportExportMenu');
+    expBtn.addEventListener('click', (ev) => { ev.stopPropagation(); expMenu.classList.toggle('open'); });
+    content.onclick = () => expMenu.classList.remove('open');
+    document.getElementById('dashExpPdf').addEventListener('click', () => { expMenu.classList.remove('open'); downloadDashboardReportPdf(reportRows(), reportSubtitle()); });
+    document.getElementById('dashExpExcel').addEventListener('click', () => { expMenu.classList.remove('open'); downloadDashboardReportExcel(reportRows(), reportSubtitle()); });
     if (dashView === 'reports') renderStockEntries();
     else if (dashView) renderStatusStock(dashView);
   }
@@ -2211,13 +2354,7 @@ function renderDashboardPage(user, routeParams) {
   function renderStockEntries() {
     const host = document.getElementById('dashStockEntries');
     if (!host) return;
-    const ids = scopedIds();
-    const rows = (stockEntries || [])
-      .filter((e) => ids.has(String(e.centreId)) && String(e.status || 'approved') === 'approved')
-      .filter((e) => reportCentre === 'all' || String(e.centreId) === String(reportCentre))
-      .filter((e) => inDateRange(entryDate(e), reportFrom, reportTo))
-      .sort((a, b) => entryDate(b).localeCompare(entryDate(a)) || Number(b.id || 0) - Number(a.id || 0))
-      .slice(0, 50);
+    const rows = reportRows().slice(0, 50);
     const canRemove = isSuperAdmin();
     if (!rows.length) { host.innerHTML = '<div class="empty">No stock entries found</div>'; return; }
     host.innerHTML = `
@@ -3121,7 +3258,7 @@ function renderStockPage(user, routeParams) {
               <select id="rm_item">${state.items.map((it) => `<option value="${esc(it)}"${entry && entry.item === it ? ' selected' : ''}>${esc(it)}</option>`).join('') || '<option value="">(no items yet)</option>'}</select>
             </div>
             <div class="field"><label>SCI Form No. <span style="color:var(--red)">*</span></label><select id="rm_sciFormType" required><option value=""${sciFormType ? '' : ' selected'}>Select SCI form</option><option value="SCI15"${sciFormType === 'SCI15' ? ' selected' : ''}>SCI15</option><option value="SCI43"${sciFormType === 'SCI43' ? ' selected' : ''}>SCI43</option><option value="SCI34"${sciFormType === 'SCI34' ? ' selected' : ''}>SCI34</option><option value="SCI76"${sciFormType === 'SCI76' ? ' selected' : ''}>SCI76</option><option value="SCI53"${sciFormType === 'SCI53' ? ' selected' : ''}>SCI53</option><option value="SCI45"${sciFormType === 'SCI45' ? ' selected' : ''}>SCI45</option></select></div>
-            <div class="field full"><label>SCI Form PDF (optional, max 3 MB)</label><input id="rm_sciPdf" type="file" accept="application/pdf,.pdf"><div class="hint" id="rm_sciPdfHint">${entry && entry.sciPdfName ? `Current: ${esc(entry.sciPdfName)}` : 'Upload scanned PDF if available.'}</div></div>
+            <div class="field full"><label>SCI Form PDF (optional, max 5 MB)</label><input id="rm_sciPdf" type="file" accept="application/pdf,.pdf"><div class="hint" id="rm_sciPdfHint">${entry && entry.sciPdfName ? `Current: ${esc(entry.sciPdfName)}` : 'Upload scanned PDF if available.'}</div></div>
             <div class="field"><label for="rm_unit">Unit <span style="color:var(--red)">*</span></label>${unitSelectHtml(entry ? entry.unit || unitOf(entry.centreId, entry.item) : '', 'rm_unit', 'required')}</div>
             <div class="field"><label>Approval Number</label><input id="rm_appr" placeholder="e.g. ARD/2026/001" value="${esc(entry ? entry.approvalNo || '' : '')}"></div>
             <div class="field"><label>Approval Date</label><input type="date" id="rm_adate" value="${esc(entry && entry.approvalDate ? entry.approvalDate.slice(0, 10) : new Date().toISOString().slice(0, 10))}"></div>
@@ -3179,7 +3316,7 @@ function renderStockPage(user, routeParams) {
       if (pdfFile) {
         const isPdf = pdfFile.type === 'application/pdf' || /\.pdf$/i.test(pdfFile.name || '');
         if (!isPdf) return toast('SCI form upload must be a PDF file', true);
-        if (pdfFile.size > 3 * 1024 * 1024) return toast('SCI form PDF must be 3 MB or smaller', true);
+        if (pdfFile.size > 5 * 1024 * 1024) return toast('SCI form PDF must be 5 MB or smaller', true);
       }
       const qtyB = Math.max(0, Number(n('rm_qtyB').value) || 0);
       const qtyA = Math.max(0, Number(n('rm_qtyA').value) || 0);
