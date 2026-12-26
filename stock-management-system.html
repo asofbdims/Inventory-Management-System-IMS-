@@ -2112,6 +2112,8 @@ function renderDashboardPage(user, routeParams) {
     document.getElementById('dashReportCentre').addEventListener('change', (e) => { reportCentre = e.target.value; renderStockEntries(); });
     document.getElementById('dashReportFrom').addEventListener('change', (e) => { reportFrom = e.target.value; renderStockEntries(); });
     document.getElementById('dashReportTo').addEventListener('change', (e) => { reportTo = e.target.value; renderStockEntries(); });
+    if (dashView === 'pending') renderPendingStock();
+    if (dashView === 'reports') renderStockEntries();
   }
 
   function renderPendingStock() {
