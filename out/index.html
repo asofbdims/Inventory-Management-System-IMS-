@@ -696,6 +696,11 @@ function buildUser(p) {
 function storageFileUrl(p) {
   return SUPABASE_URL + '/storage/v1/object/public/uploads/' + String(p || '').split('/').map(encodeURIComponent).join('/');
 }
+function stockPdfLink(e) {
+  if (!e || !e.sciPdfPath) return '-';
+  const name = e.sciPdfName || 'View PDF';
+  return `<a class="file-link" href="${storageFileUrl(e.sciPdfPath)}" target="_blank" rel="noopener" title="${esc(name)}">View PDF</a>`;
+}
 
 async function login(username, password) {
   const email = loginEmail(username);
@@ -2098,12 +2103,6 @@ function renderDashboardPage(user, routeParams) {
     renderStockPanel();
     renderPendingStock();
     renderStockEntries();
-  }
-
-  function stockPdfLink(e) {
-    if (!e || !e.sciPdfPath) return '-';
-    const name = e.sciPdfName || 'View PDF';
-    return `<a class="file-link" href="${storageFileUrl(e.sciPdfPath)}" target="_blank" rel="noopener" title="${esc(name)}">View PDF</a>`;
   }
 
   function renderPendingStock() {
