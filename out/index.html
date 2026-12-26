@@ -1929,7 +1929,12 @@ function renderLoginPage() {
         <label for="username">Email ID</label>
         <input id="username" name="username" autocomplete="username" placeholder="e.g. name@example.com" required>
         <label for="password">Password</label>
-        <input id="password" name="password" type="password" autocomplete="current-password" placeholder="e.g. your password" required>
+        <div style="position:relative">
+          <input id="password" name="password" type="password" autocomplete="current-password" placeholder="e.g. your password" required style="padding-right:44px">
+          <button type="button" id="togglePassword" aria-label="Show password" title="Show password" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:0;padding:6px;cursor:pointer;color:var(--muted);line-height:1">
+            <svg id="togglePasswordIcon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
+          </button>
+        </div>
         <button type="submit">Sign In</button>
       </form>
       <div class="login-err" id="err"></div>
@@ -1937,6 +1942,19 @@ function renderLoginPage() {
       <p class="hint">Use your email ID or short login ID.</p>
     </div>
   `;
+
+  const pwd = document.getElementById('password');
+  const togglePwd = document.getElementById('togglePassword');
+  const togglePwdIcon = document.getElementById('togglePasswordIcon');
+  togglePwd.addEventListener('click', () => {
+    const show = pwd.type === 'password';
+    pwd.type = show ? 'text' : 'password';
+    togglePwd.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    togglePwd.title = show ? 'Hide password' : 'Show password';
+    togglePwdIcon.innerHTML = show
+      ? '<path d="M10.7 5.1A11.7 11.7 0 0 1 12 5c6.5 0 10 7 10 7a17.4 17.4 0 0 1-3.3 4.4M9.9 9.9a2.5 2.5 0 1 0 3.5 3.5"/><path d="M6.2 6.3C3.3 8 2 12 2 12s3.5 7 10 7a11.4 11.4 0 0 0 5.8-1.6"/><path d="m2 2 20 20"/>'
+      : '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/>';
+  });
 
   document.getElementById('loginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -2093,6 +2111,12 @@ function renderDashboardPage(user, routeParams) {
     renderStockEntries();
   }
 
+  function stockPdfLink(e) {
+    if (!e || !e.sciPdfPath) return '-';
+    const name = e.sciPdfName || 'View PDF';
+    return `<a class="file-link" href="${storageFileUrl(e.sciPdfPath)}" target="_blank" rel="noopener" title="${esc(name)}">View PDF</a>`;
+  }
+
   function renderPendingStock() {
     const host = document.getElementById('dashPendingStock');
     if (!host) return;
@@ -2102,7 +2126,7 @@ function renderDashboardPage(user, routeParams) {
     const canDecide = isAdmin();
     host.innerHTML = `
       <table class="dt">
-        <thead><tr><th>Date</th><th>Centre</th><th>Item</th><th class="num">Qty A</th><th class="num">Qty B</th><th>Unit</th><th>SCI Form</th><th>Source</th><th>Status</th>${canDecide ? '<th>Action</th>' : ''}</tr></thead>
+        <thead><tr><th>Date</th><th>Centre</th><th>Item</th><th class="num">Qty A</th><th class="num">Qty B</th><th>Unit</th><th>SCI Form</th><th>PDF</th><th>Source</th><th>Status</th>${canDecide ? '<th>Action</th>' : ''}</tr></thead>
         <tbody>${rows.map((e) => {
           const c = centers.find((x) => String(x.id) === String(e.centreId));
           const sci = String((e.sciData && e.sciData.formType) || '-');
@@ -2114,6 +2138,7 @@ function renderDashboardPage(user, routeParams) {
             <td class="num">${Number(e.qtyB) || 0}</td>
             <td>${esc(e.unit || '-')}</td>
             <td>${esc(sci)}</td>
+            <td>${stockPdfLink(e)}</td>
             <td>${esc(e.source || 'Manual')}</td>
             <td>${badge()}</td>
             ${canDecide ? `<td><div class="doc-row-actions">
@@ -2145,11 +2170,11 @@ function renderDashboardPage(user, routeParams) {
     if (!rows.length) { host.innerHTML = '<div class="empty">No stock entries found</div>'; return; }
     host.innerHTML = `
       <table class="dt">
-        <thead><tr><th>Date</th><th>Centre</th><th>Item</th><th class="num">Qty A</th><th class="num">Qty B</th><th>Unit</th><th>SCI Form</th><th>Source</th>${canRemove ? '<th>Action</th>' : ''}</tr></thead>
+        <thead><tr><th>Date</th><th>Centre</th><th>Item</th><th class="num">Qty A</th><th class="num">Qty B</th><th>Unit</th><th>SCI Form</th><th>PDF</th><th>Source</th>${canRemove ? '<th>Action</th>' : ''}</tr></thead>
         <tbody>${rows.map((e) => {
           const c = centers.find((x) => String(x.id) === String(e.centreId));
           const sci = String((e.sciData && e.sciData.formType) || (e.sciFormId ? 'SCI' : '-'));
-          return `<tr><td>${esc(String(e.verifiedAt || '').slice(0, 10))}</td><td>${esc(c ? c.name : e.centreName || e.centreId)}</td><td>${esc(e.item || '')}</td><td class="num">${Number(e.qtyA) || 0}</td><td class="num">${Number(e.qtyB) || 0}</td><td>${esc(e.unit || '-')}</td><td>${esc(sci)}</td><td>${esc(e.source || 'Manual')}</td>${canRemove ? `<td><button class="btn red sm" data-recent-del="${esc(e.id)}" title="Remove this entry">Remove</button></td>` : ''}</tr>`;
+          return `<tr><td>${esc(String(e.verifiedAt || '').slice(0, 10))}</td><td>${esc(c ? c.name : e.centreName || e.centreId)}</td><td>${esc(e.item || '')}</td><td class="num">${Number(e.qtyA) || 0}</td><td class="num">${Number(e.qtyB) || 0}</td><td>${esc(e.unit || '-')}</td><td>${esc(sci)}</td><td>${stockPdfLink(e)}</td><td>${esc(e.source || 'Manual')}</td>${canRemove ? `<td><button class="btn red sm" data-recent-del="${esc(e.id)}" title="Remove this entry">Remove</button></td>` : ''}</tr>`;
         }).join('')}</tbody>
       </table>`;
     if (!canRemove) return;
@@ -2565,6 +2590,7 @@ function renderStockPage(user, routeParams) {
     { key: 'approvalDate', label: 'Date Receipt',                      group: null,                 sortable: true },
     { key: 'verifiedAt',   label: 'Date of Opening Balance',           group: null,                 sortable: true },
     { key: 'sciForm',      label: 'SCI Form No.',                       group: null,                 sortable: true },
+    { key: 'pdf',          label: 'PDF',                                group: null,                 sortable: false },
     { key: 'approvalNo',   label: 'Approval Number',                   group: 'Approval',           sortable: true },
     { key: 'qtyB',         label: 'Physically Available Quantity (B)', group: 'Stock Verification', sortable: true,  align: 'right' },
     { key: 'difference',   label: 'Difference (if any) (A\u2212B)',     group: 'Stock Verification', sortable: true,  align: 'right' },
@@ -2597,6 +2623,7 @@ function renderStockPage(user, routeParams) {
       case 'approvalDate': return en.approvalDate ? String(en.approvalDate) : '';
       case 'verifiedAt': return en.verifiedAt ? String(en.verifiedAt) : '';
       case 'sciForm': return String((en.sciData && en.sciData.formType) || (en.sciFormId ? 'SCI' : '')).toUpperCase();
+      case 'pdf': return String(en.sciPdfName || en.sciPdfPath || '').toLowerCase();
       case 'qtyA': return Number(en.qtyA) || 0;
       case 'qtyB': return Number(en.qtyB) || 0;
       case 'difference': return Number(en.difference) || 0;
@@ -2987,6 +3014,7 @@ function renderStockPage(user, routeParams) {
       approvalDate: `<td>${fmtDate(en.approvalDate)}</td>`,
       verifiedAt: `<td>${fmtDate(en.verifiedAt)}</td>`,
       sciForm: `<td>${sciFormNo ? esc(sciFormNo) : '-'}</td>`,
+      pdf: `<td>${stockPdfLink(en)}</td>`,
       qtyA: `<td class="num">${Number(en.qtyA)}</td>`,
       qtyB: `<td class="num">${Number(en.qtyB)}</td>`,
       difference: `<td class="diff num ${diffCls(d)}">${diffTxt(d)}</td>`,
@@ -3177,6 +3205,7 @@ function renderStockPage(user, routeParams) {
         if (key === 'approvalDate') return fmtDate(en.approvalDate);
         if (key === 'verifiedAt') return fmtDate(en.verifiedAt);
         if (key === 'sciForm') return String((en.sciData && en.sciData.formType) || (en.sciFormId ? 'SCI' : ''));
+        if (key === 'pdf') return en.sciPdfName || en.sciPdfPath || '';
         if (key === 'approvalNo') return en.approvalNo || '';
         if (key === 'qtyB') return Number(en.qtyB);
         if (key === 'difference') return Number(en.difference);
