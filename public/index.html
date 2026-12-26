@@ -2068,9 +2068,9 @@ function renderDashboardPage(user, routeParams) {
 
   function render() {
     content.innerHTML = `
-      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px">
-        <button class="btn ${dashView === 'pending' ? 'primary' : ''}" id="dashOpenPending">Pending Forms</button>
-        <button class="btn ${dashView === 'reports' ? 'primary' : ''}" id="dashOpenReports">Reports</button>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:18px">
+        <button class="btn ${dashView === 'pending' ? 'primary' : ''}" id="dashOpenPending" style="padding:14px 28px;font-size:16px;font-weight:700;min-width:180px">Pending Forms</button>
+        <button class="btn ${dashView === 'reports' ? 'primary' : ''}" id="dashOpenReports" style="padding:14px 28px;font-size:16px;font-weight:700;min-width:180px">Reports</button>
       </div>
       <div id="dashPendingCard" class="card" style="margin-bottom:18px;display:${dashView === 'pending' ? '' : 'none'}">
         <div style="display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:10px">
