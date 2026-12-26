@@ -1988,7 +1988,6 @@ function renderDashboardPage(user, routeParams) {
   let selectedCentreId = routeParams && routeParams.get('c') ? String(routeParams.get('c')) : null;
   let selectedStockId = selectedCentreId;
   let selectedStockMode = 'combined';
-  let centreQuery = '';
 
   function visibleCenterRows() { return visibleCentres(centers); }
 
@@ -2043,10 +2042,6 @@ function renderDashboardPage(user, routeParams) {
 
   function badge() { return '<span class="badge amber">Pending</span>'; }
 
-  function renderCards() {
-    return;
-  }
-
   function renderStockPanel() {
     const host = document.getElementById('dashStockPanel');
     if (!host) return;
@@ -2099,13 +2094,7 @@ function renderDashboardPage(user, routeParams) {
       <div class="card" style="margin-bottom:12px"><h3>Recent Stock Entries (All Centres)</h3></div>
       <div class="table-wrap" style="margin-bottom:18px"><div id="dashStockEntries"></div></div>
       <div id="dashStockPanel"></div>
-      <div class="card" style="margin-bottom:18px">
-        <div class="center-search" style="margin-bottom:10px"><div class="cs-wrap"><input class="cs-input" id="dashCentreSearch" placeholder="Search centre" autocomplete="off" value="${esc(centreQuery)}"></div></div>
-        <div id="dashCentreCards" class="grid cols-4"></div>
-      </div>
     `;
-    document.getElementById('dashCentreSearch').addEventListener('input', (e) => { centreQuery = e.target.value; renderCards(); });
-    renderCards();
     renderStockPanel();
     renderPendingStock();
     renderStockEntries();
