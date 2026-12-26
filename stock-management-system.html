@@ -2065,23 +2065,35 @@ function renderDashboardPage(user, routeParams) {
   }
 
   let dashView = '';
+  let statusCentre = 'all';
+  let statusFrom = '';
+  let statusTo = '';
+
+  function statusBadgeHtml(status) {
+    if (status === 'approved') return '<span class="badge green">Approved</span>';
+    if (status === 'rejected') return '<span class="badge red">Rejected</span>';
+    return '<span class="badge amber">Pending</span>';
+  }
 
   function render() {
+    const tab = (view, label) => `<button type="button" data-dash-tab="${view}" style="background:none;border:none;border-bottom:3px solid ${dashView === view ? 'var(--primary)' : 'transparent'};color:${dashView === view ? 'var(--primary)' : 'var(--muted)'};padding:14px 6px;margin-bottom:-1px;font-size:16px;font-weight:700;cursor:pointer;white-space:nowrap">${label}</button>`;
     content.innerHTML = `
-      <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:18px">
-        <button class="btn ${dashView === 'pending' ? 'primary' : ''}" id="dashOpenPending" style="padding:14px 28px;font-size:16px;font-weight:700;min-width:180px">Pending Forms</button>
-        <button class="btn ${dashView === 'reports' ? 'primary' : ''}" id="dashOpenReports" style="padding:14px 28px;font-size:16px;font-weight:700;min-width:180px">Reports</button>
+      <div style="display:flex;gap:28px;align-items:center;border-bottom:1px solid var(--line);margin-bottom:18px">
+        ${tab('pending', 'Pending')}
+        ${tab('approved', 'Approved')}
+        ${tab('rejected', 'Rejected')}
+        ${tab('reports', 'Reports')}
       </div>
-      <div id="dashPendingCard" class="card" style="margin-bottom:18px;display:${dashView === 'pending' ? '' : 'none'}">
+      <div id="dashStatusCard" class="card" style="margin-bottom:18px;display:${dashView && dashView !== 'reports' ? '' : 'none'}">
         <div style="display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:10px">
-          <div><h3 style="margin:0">Pending Stock Additions</h3><div class="hint">Pending forms / stock additions awaiting action</div></div>
+          <div><h3 id="dashStatusTitle" style="margin:0"></h3><div class="hint" id="dashStatusHint"></div></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
-            <div class="field" style="min-width:180px"><label>Centre</label><select id="dashPendingCentre">${centreOptionsHtml(pendingCentre)}</select></div>
-            <div class="field"><label>From</label><input id="dashPendingFrom" type="date" value="${esc(pendingFrom)}"></div>
-            <div class="field"><label>To</label><input id="dashPendingTo" type="date" value="${esc(pendingTo)}"></div>
+            <div class="field" style="min-width:180px"><label>Centre</label><select id="dashStatusCentre">${centreOptionsHtml(statusCentre)}</select></div>
+            <div class="field"><label>From</label><input id="dashStatusFrom" type="date" value="${esc(statusFrom)}"></div>
+            <div class="field"><label>To</label><input id="dashStatusTo" type="date" value="${esc(statusTo)}"></div>
           </div>
         </div>
-        <div class="table-wrap"><div id="dashPendingStock"></div></div>
+        <div class="table-wrap"><div id="dashStatusStock"></div></div>
       </div>
       <div id="dashReportsCard" class="card" style="margin-bottom:18px;display:${dashView === 'reports' ? '' : 'none'}">
         <div style="display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:10px">
@@ -2097,43 +2109,57 @@ function renderDashboardPage(user, routeParams) {
     `;
     const show = (view) => {
       dashView = view;
-      document.getElementById('dashOpenPending').className = 'btn ' + (view === 'pending' ? 'primary' : '');
-      document.getElementById('dashOpenReports').className = 'btn ' + (view === 'reports' ? 'primary' : '');
-      document.getElementById('dashPendingCard').style.display = view === 'pending' ? '' : 'none';
+      content.querySelectorAll('[data-dash-tab]').forEach((b) => {
+        const active = b.dataset.dashTab === view;
+        b.style.borderBottomColor = active ? 'var(--primary)' : 'transparent';
+        b.style.color = active ? 'var(--primary)' : 'var(--muted)';
+      });
+      document.getElementById('dashStatusCard').style.display = view && view !== 'reports' ? '' : 'none';
       document.getElementById('dashReportsCard').style.display = view === 'reports' ? '' : 'none';
-      if (view === 'pending') renderPendingStock();
       if (view === 'reports') renderStockEntries();
+      else if (view) renderStatusStock(view);
     };
-    document.getElementById('dashOpenPending').addEventListener('click', () => show('pending'));
-    document.getElementById('dashOpenReports').addEventListener('click', () => show('reports'));
-    document.getElementById('dashPendingCentre').addEventListener('change', (e) => { pendingCentre = e.target.value; renderPendingStock(); });
-    document.getElementById('dashPendingFrom').addEventListener('change', (e) => { pendingFrom = e.target.value; renderPendingStock(); });
-    document.getElementById('dashPendingTo').addEventListener('change', (e) => { pendingTo = e.target.value; renderPendingStock(); });
+    content.querySelectorAll('[data-dash-tab]').forEach((b) => b.addEventListener('click', () => show(b.dataset.dashTab)));
+    document.getElementById('dashStatusCentre').addEventListener('change', (e) => { statusCentre = e.target.value; if (dashView && dashView !== 'reports') renderStatusStock(dashView); });
+    document.getElementById('dashStatusFrom').addEventListener('change', (e) => { statusFrom = e.target.value; if (dashView && dashView !== 'reports') renderStatusStock(dashView); });
+    document.getElementById('dashStatusTo').addEventListener('change', (e) => { statusTo = e.target.value; if (dashView && dashView !== 'reports') renderStatusStock(dashView); });
     document.getElementById('dashReportCentre').addEventListener('change', (e) => { reportCentre = e.target.value; renderStockEntries(); });
     document.getElementById('dashReportFrom').addEventListener('change', (e) => { reportFrom = e.target.value; renderStockEntries(); });
     document.getElementById('dashReportTo').addEventListener('change', (e) => { reportTo = e.target.value; renderStockEntries(); });
-    if (dashView === 'pending') renderPendingStock();
     if (dashView === 'reports') renderStockEntries();
+    else if (dashView) renderStatusStock(dashView);
   }
 
-  function renderPendingStock() {
-    const host = document.getElementById('dashPendingStock');
+  function renderStatusStock(view) {
+    const host = document.getElementById('dashStatusStock');
     if (!host) return;
+    const titles = {
+      pending: ['Pending', 'Pending stock additions awaiting action'],
+      approved: ['Approved', 'Approved stock additions'],
+      rejected: ['Rejected', 'Rejected stock additions']
+    };
+    const [title, hint] = titles[view] || ['Pending', ''];
+    document.getElementById('dashStatusTitle').textContent = title;
+    document.getElementById('dashStatusHint').textContent = hint;
     const ids = scopedIds();
-    const rows = (pendingStockEntries || []).filter((e) => {
+    let rows = (stockEntries || []).filter((e) => {
       if (!ids.has(String(e.centreId))) return false;
-      if (pendingCentre !== 'all' && String(e.centreId) !== String(pendingCentre)) return false;
-      return inDateRange(entryDate(e), pendingFrom, pendingTo);
-    });
-    if (!rows.length) { host.innerHTML = '<div class="empty">No pending stock additions</div>'; return; }
-    const canDecide = isAdmin();
+      if (String(e.status || 'approved') !== view) return false;
+      if (statusCentre !== 'all' && String(e.centreId) !== String(statusCentre)) return false;
+      return inDateRange(entryDate(e), statusFrom, statusTo);
+    }).sort((a, b) => entryDate(b).localeCompare(entryDate(a)) || Number(b.id || 0) - Number(a.id || 0));
+    if (view !== 'pending') rows = rows.slice(0, 50);
+    if (!rows.length) { host.innerHTML = `<div class="empty">No ${view} stock additions</div>`; return; }
+    const canDecide = isAdmin() && view === 'pending';
+    const canRemove = isSuperAdmin() && view === 'approved';
+    const showAction = canDecide || canRemove;
     host.innerHTML = `
       <table class="dt">
-        <thead><tr><th>Date</th><th>Centre</th><th>Item</th><th class="num">Qty A (Stock Register)</th><th class="num">Qty B (Physical)</th><th>Unit</th><th>SCI Form</th><th>PDF</th><th>Source</th><th>Status</th>${canDecide ? '<th>Action</th>' : ''}</tr></thead>
+        <thead><tr><th>Date</th><th>Centre</th><th>Item</th><th class="num">Qty A (Stock Register)</th><th class="num">Qty B (Physical)</th><th>Unit</th><th>SCI Form</th><th>PDF</th><th>Source</th><th>Status</th>${showAction ? '<th>Action</th>' : ''}</tr></thead>
         <tbody>${rows.map((e) => {
           const c = centers.find((x) => String(x.id) === String(e.centreId));
-          const sci = String((e.sciData && e.sciData.formType) || '-');
-          return `<tr class="clickable-row" data-pending-id="${esc(String(e.id))}" style="cursor:pointer">
+          const sci = String((e.sciData && e.sciData.formType) || (e.sciFormId ? 'SCI' : '-'));
+          return `<tr class="clickable-row" data-status-id="${esc(String(e.id))}" style="cursor:pointer">
             <td>${esc(entryDate(e) || '-')}</td>
             <td>${esc(c ? c.name : e.centreName || e.centreId)}</td>
             <td>${esc(e.item || '')}</td>
@@ -2143,30 +2169,42 @@ function renderDashboardPage(user, routeParams) {
             <td>${esc(sci)}</td>
             <td>${stockPdfLink(e)}</td>
             <td>${esc(e.source || 'Manual')}</td>
-            <td><span class="badge amber">Pending</span></td>
-            ${canDecide ? `<td><div class="doc-row-actions">
-              <button class="btn sm" data-stock-decision="approve" data-id="${esc(e.id)}">Approve</button>
-              <button class="btn red sm" data-stock-decision="reject" data-id="${esc(e.id)}">Reject</button>
+            <td>${statusBadgeHtml(view)}</td>
+            ${showAction ? `<td><div class="doc-row-actions">
+              ${canDecide ? `<button class="btn sm" data-stock-decision="approve" data-id="${esc(e.id)}">Approve</button><button class="btn red sm" data-stock-decision="reject" data-id="${esc(e.id)}">Reject</button>` : ''}
+              ${canRemove ? `<button class="btn red sm" data-recent-del="${esc(e.id)}" title="Remove this entry">Remove</button>` : ''}
             </div></td>` : ''}
           </tr>`;
         }).join('')}</tbody>
       </table>`;
     host.onclick = async (ev) => {
-      const btn = ev.target.closest('button[data-stock-decision]');
-      if (btn) {
+      const decisionBtn = ev.target.closest('button[data-stock-decision]');
+      if (decisionBtn) {
         ev.stopPropagation();
-        btn.disabled = true;
+        decisionBtn.disabled = true;
         try {
-          await decideStockEntry(btn.dataset.id, btn.dataset.stockDecision);
-          toast(btn.dataset.stockDecision === 'approve' ? 'Approved - added to centre stock' : 'Stock addition rejected');
+          await decideStockEntry(decisionBtn.dataset.id, decisionBtn.dataset.stockDecision);
+          toast(decisionBtn.dataset.stockDecision === 'approve' ? 'Approved - added to centre stock' : 'Stock addition rejected');
           await load();
-        } catch (err) { btn.disabled = false; toast(err.message, true); }
+        } catch (err) { decisionBtn.disabled = false; toast(err.message, true); }
         return;
       }
-      const row = ev.target.closest('tr[data-pending-id]');
+      const delBtn = ev.target.closest('button[data-recent-del]');
+      if (delBtn) {
+        ev.stopPropagation();
+        if (!confirm('Remove this recent stock entry?')) return;
+        delBtn.disabled = true;
+        try {
+          await deleteStockRegisterEntry(delBtn.dataset.recentDel);
+          toast('Entry removed');
+          await load();
+        } catch (err) { delBtn.disabled = false; toast(err.message, true); }
+        return;
+      }
+      const row = ev.target.closest('tr[data-status-id]');
       if (!row || ev.target.closest('a')) return;
-      const entry = (pendingStockEntries || []).find((x) => String(x.id) === String(row.dataset.pendingId));
-      if (entry) openStockEntryDetail(entry, { kind: 'pending' });
+      const entry = (stockEntries || []).find((x) => String(x.id) === String(row.dataset.statusId));
+      if (entry) openStockEntryDetail(entry, { kind: view === 'approved' ? 'recent' : view });
     };
   }
 
