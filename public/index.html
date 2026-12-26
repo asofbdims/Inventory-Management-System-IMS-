@@ -2141,16 +2141,29 @@ function renderDashboardPage(user, routeParams) {
     if (!host) return;
     const ids = scopedIds();
     const rows = (stockEntries || []).filter((e) => ids.has(String(e.centreId)) && String(e.status || 'approved') === 'approved').slice(0, 20);
+    const canRemove = isSuperAdmin();
     if (!rows.length) { host.innerHTML = '<div class="empty">No stock entries found</div>'; return; }
     host.innerHTML = `
       <table class="dt">
-        <thead><tr><th>Date</th><th>Centre</th><th>Item</th><th class="num">Qty A</th><th class="num">Qty B</th><th>Unit</th><th>SCI Form</th><th>Source</th></tr></thead>
+        <thead><tr><th>Date</th><th>Centre</th><th>Item</th><th class="num">Qty A</th><th class="num">Qty B</th><th>Unit</th><th>SCI Form</th><th>Source</th>${canRemove ? '<th>Action</th>' : ''}</tr></thead>
         <tbody>${rows.map((e) => {
           const c = centers.find((x) => String(x.id) === String(e.centreId));
           const sci = String((e.sciData && e.sciData.formType) || (e.sciFormId ? 'SCI' : '-'));
-          return `<tr><td>${esc(String(e.verifiedAt || '').slice(0, 10))}</td><td>${esc(c ? c.name : e.centreName || e.centreId)}</td><td>${esc(e.item || '')}</td><td class="num">${Number(e.qtyA) || 0}</td><td class="num">${Number(e.qtyB) || 0}</td><td>${esc(e.unit || '-')}</td><td>${esc(sci)}</td><td>${esc(e.source || 'Manual')}</td></tr>`;
+          return `<tr><td>${esc(String(e.verifiedAt || '').slice(0, 10))}</td><td>${esc(c ? c.name : e.centreName || e.centreId)}</td><td>${esc(e.item || '')}</td><td class="num">${Number(e.qtyA) || 0}</td><td class="num">${Number(e.qtyB) || 0}</td><td>${esc(e.unit || '-')}</td><td>${esc(sci)}</td><td>${esc(e.source || 'Manual')}</td>${canRemove ? `<td><button class="btn red sm" data-recent-del="${esc(e.id)}" title="Remove this entry">Remove</button></td>` : ''}</tr>`;
         }).join('')}</tbody>
       </table>`;
+    if (!canRemove) return;
+    host.onclick = async (ev) => {
+      const btn = ev.target.closest('button[data-recent-del]');
+      if (!btn) return;
+      if (!confirm('Remove this recent stock entry?')) return;
+      btn.disabled = true;
+      try {
+        await deleteStockRegisterEntry(btn.dataset.recentDel);
+        toast('Entry removed');
+        await load();
+      } catch (err) { btn.disabled = false; toast(err.message, true); }
+    };
   }
 
   async function load() {
