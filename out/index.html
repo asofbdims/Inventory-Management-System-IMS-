@@ -2011,43 +2011,6 @@ function renderDashboardPage(user, routeParams) {
     return new Set(out);
   }
 
-  function descendantIds(rootId) {
-    const rows = visibleCenterRows();
-    const byP = {};
-    rows.forEach((c) => { (byP[String(c.parentId || '')] = byP[String(c.parentId || '')] || []).push(c); });
-    const out = [];
-    const walk = (n) => { out.push(String(n.id)); (byP[String(n.id)] || []).forEach(walk); };
-    const root = rows.find((c) => String(c.id) === String(rootId));
-    if (root) walk(root);
-    return out;
-  }
-
-  function stockRowsFor(rootId) {
-    const totals = {};
-    const units = {};
-    descendantIds(rootId).forEach((id) => {
-      Object.entries(stockData.stock[id] || {}).forEach(([item, qty]) => {
-        totals[item] = (totals[item] || 0) + (Number(qty) || 0);
-        if (!units[item]) units[item] = (stockData.unit[id] || {})[item] || '';
-      });
-    });
-    return Object.keys(totals).sort((a, b) => a.localeCompare(b)).map((item) => ({ item, qty: totals[item], unit: units[item] || '' }));
-  }
-
-  function stockRowsForExact(id) {
-    return Object.entries((stockData.stock && stockData.stock[id]) || {})
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([item, qty]) => ({ item, qty: Number(qty) || 0, unit: ((stockData.unit && stockData.unit[id]) || {})[item] || '' }));
-  }
-
-  function childrenOf(id) {
-    return visibleCenterRows().filter((c) => String(c.parentId || '') === String(id)).sort((a, b) => a.name.localeCompare(b.name));
-  }
-
-  function stockTargetId() {
-    return String(selectedStockId || selectedCentreId || '');
-  }
-
   function entryDate(e) { return String((e && (e.verifiedAt || e.approvalDate)) || '').slice(0, 10); }
   function inDateRange(d, from, to) { if (!d) return !from && !to; if (from && d < from) return false; if (to && d > to) return false; return true; }
   function centreOptionsHtml(selected) {
@@ -2101,13 +2064,15 @@ function renderDashboardPage(user, routeParams) {
     }
   }
 
+  let dashView = '';
+
   function render() {
-    const title = isReadOnly() ? 'Read-only Viewer Dashboard' : isAdmin() ? 'Main ASO Admin Dashboard' : isViewer() ? 'ASO Viewer Dashboard' : ((user && user.name) || 'Dashboard');
     content.innerHTML = `
-      <div class="logo-banner" style="margin-bottom:18px">
-        <div><h2>${esc(title)}</h2></div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px">
+        <button class="btn ${dashView === 'pending' ? 'primary' : ''}" id="dashOpenPending">Pending Forms</button>
+        <button class="btn ${dashView === 'reports' ? 'primary' : ''}" id="dashOpenReports">Reports</button>
       </div>
-      <div class="card" style="margin-bottom:18px">
+      <div id="dashPendingCard" class="card" style="margin-bottom:18px;display:${dashView === 'pending' ? '' : 'none'}">
         <div style="display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:10px">
           <div><h3 style="margin:0">Pending Stock Additions</h3><div class="hint">Pending forms / stock additions awaiting action</div></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
@@ -2118,7 +2083,7 @@ function renderDashboardPage(user, routeParams) {
         </div>
         <div class="table-wrap"><div id="dashPendingStock"></div></div>
       </div>
-      <div class="card" style="margin-bottom:18px">
+      <div id="dashReportsCard" class="card" style="margin-bottom:18px;display:${dashView === 'reports' ? '' : 'none'}">
         <div style="display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:10px">
           <div><h3 style="margin:0">Reports</h3><div class="hint">Recent stock activity</div></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
@@ -2130,14 +2095,23 @@ function renderDashboardPage(user, routeParams) {
         <div class="table-wrap"><div id="dashStockEntries"></div></div>
       </div>
     `;
+    const show = (view) => {
+      dashView = view;
+      document.getElementById('dashOpenPending').className = 'btn ' + (view === 'pending' ? 'primary' : '');
+      document.getElementById('dashOpenReports').className = 'btn ' + (view === 'reports' ? 'primary' : '');
+      document.getElementById('dashPendingCard').style.display = view === 'pending' ? '' : 'none';
+      document.getElementById('dashReportsCard').style.display = view === 'reports' ? '' : 'none';
+      if (view === 'pending') renderPendingStock();
+      if (view === 'reports') renderStockEntries();
+    };
+    document.getElementById('dashOpenPending').addEventListener('click', () => show('pending'));
+    document.getElementById('dashOpenReports').addEventListener('click', () => show('reports'));
     document.getElementById('dashPendingCentre').addEventListener('change', (e) => { pendingCentre = e.target.value; renderPendingStock(); });
     document.getElementById('dashPendingFrom').addEventListener('change', (e) => { pendingFrom = e.target.value; renderPendingStock(); });
     document.getElementById('dashPendingTo').addEventListener('change', (e) => { pendingTo = e.target.value; renderPendingStock(); });
     document.getElementById('dashReportCentre').addEventListener('change', (e) => { reportCentre = e.target.value; renderStockEntries(); });
     document.getElementById('dashReportFrom').addEventListener('change', (e) => { reportFrom = e.target.value; renderStockEntries(); });
     document.getElementById('dashReportTo').addEventListener('change', (e) => { reportTo = e.target.value; renderStockEntries(); });
-    renderPendingStock();
-    renderStockEntries();
   }
 
   function renderPendingStock() {
