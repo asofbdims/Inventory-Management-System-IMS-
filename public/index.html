@@ -2126,7 +2126,7 @@ function renderDashboardPage(user, routeParams) {
     const canDecide = isAdmin();
     host.innerHTML = `
       <table class="dt">
-        <thead><tr><th>Date</th><th>Centre</th><th>Item</th><th class="num">Qty A</th><th class="num">Qty B</th><th>Unit</th><th>SCI Form</th><th>PDF</th><th>Source</th><th>Status</th>${canDecide ? '<th>Action</th>' : ''}</tr></thead>
+        <thead><tr><th>Date</th><th>Centre</th><th>Item</th><th class="num">Qty A (Stock Register)</th><th class="num">Qty B (Physical)</th><th>Unit</th><th>SCI Form</th><th>PDF</th><th>Source</th><th>Status</th>${canDecide ? '<th>Action</th>' : ''}</tr></thead>
         <tbody>${rows.map((e) => {
           const c = centers.find((x) => String(x.id) === String(e.centreId));
           const sci = String((e.sciData && e.sciData.formType) || '-');
@@ -2170,7 +2170,7 @@ function renderDashboardPage(user, routeParams) {
     if (!rows.length) { host.innerHTML = '<div class="empty">No stock entries found</div>'; return; }
     host.innerHTML = `
       <table class="dt">
-        <thead><tr><th>Date</th><th>Centre</th><th>Item</th><th class="num">Qty A</th><th class="num">Qty B</th><th>Unit</th><th>SCI Form</th><th>PDF</th><th>Source</th>${canRemove ? '<th>Action</th>' : ''}</tr></thead>
+        <thead><tr><th>Date</th><th>Centre</th><th>Item</th><th class="num">Qty A (Stock Register)</th><th class="num">Qty B (Physical)</th><th>Unit</th><th>SCI Form</th><th>PDF</th><th>Source</th>${canRemove ? '<th>Action</th>' : ''}</tr></thead>
         <tbody>${rows.map((e) => {
           const c = centers.find((x) => String(x.id) === String(e.centreId));
           const sci = String((e.sciData && e.sciData.formType) || (e.sciFormId ? 'SCI' : '-'));
@@ -2586,13 +2586,13 @@ function renderStockPage(user, routeParams) {
     { key: 'sno',          label: 'S. No.',                            group: null,                 sortable: false, cls: 'sno', always: true },
     { key: 'item',         label: 'Particulars',                       group: null,                 sortable: true,  always: true },
     { key: 'unit',         label: 'Unit',                              group: null,                 sortable: true },
-    { key: 'qtyA',         label: 'Opening Balance',                   group: null,                 sortable: true,  align: 'right' },
+    { key: 'qtyA',         label: 'Qty A (Stock Register)',            group: null,                 sortable: true,  align: 'right' },
     { key: 'approvalDate', label: 'Date Receipt',                      group: null,                 sortable: true },
     { key: 'verifiedAt',   label: 'Date of Opening Balance',           group: null,                 sortable: true },
     { key: 'sciForm',      label: 'SCI Form No.',                       group: null,                 sortable: true },
     { key: 'pdf',          label: 'PDF',                                group: null,                 sortable: false },
     { key: 'approvalNo',   label: 'Approval Number',                   group: 'Approval',           sortable: true },
-    { key: 'qtyB',         label: 'Physically Available Quantity (B)', group: 'Stock Verification', sortable: true,  align: 'right' },
+    { key: 'qtyB',         label: 'Qty B (Physical)',                  group: 'Stock Verification', sortable: true,  align: 'right' },
     { key: 'difference',   label: 'Difference (if any) (A\u2212B)',     group: 'Stock Verification', sortable: true,  align: 'right' },
     { key: 'reason',       label: 'Reason for Difference',             group: 'Notes',              sortable: false },
     { key: 'remarks',      label: 'Remarks',                           group: 'Notes',              sortable: false },
