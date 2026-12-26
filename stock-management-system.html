@@ -1990,9 +1990,12 @@ function renderDashboardPage(user, routeParams) {
   let stockData = { items: [], stock: {}, unit: {} };
   let stockEntries = [];
   let pendingStockEntries = [];
-  let selectedCentreId = routeParams && routeParams.get('c') ? String(routeParams.get('c')) : null;
-  let selectedStockId = selectedCentreId;
-  let selectedStockMode = 'combined';
+  let pendingCentre = 'all';
+  let pendingFrom = '';
+  let pendingTo = '';
+  let reportCentre = 'all';
+  let reportFrom = '';
+  let reportTo = '';
 
   function visibleCenterRows() { return visibleCentres(centers); }
 
@@ -2045,62 +2048,94 @@ function renderDashboardPage(user, routeParams) {
     return String(selectedStockId || selectedCentreId || '');
   }
 
-  function badge() { return '<span class="badge amber">Pending</span>'; }
+  function entryDate(e) { return String((e && (e.verifiedAt || e.approvalDate)) || '').slice(0, 10); }
+  function inDateRange(d, from, to) { if (!d) return !from && !to; if (from && d < from) return false; if (to && d > to) return false; return true; }
+  function centreOptionsHtml(selected) {
+    const rows = visibleCenterRows().slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+    return '<option value="all">All centres</option>' + rows.map((c) => `<option value="${esc(String(c.id))}"${String(selected) === String(c.id) ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
+  }
 
-  function renderStockPanel() {
-    const host = document.getElementById('dashStockPanel');
-    if (!host) return;
-    if (!selectedCentreId) { host.innerHTML = ''; return; }
-    const c = centers.find((x) => String(x.id) === String(selectedCentreId));
-    if (!c) { selectedCentreId = null; selectedStockId = null; selectedStockMode = 'combined'; host.innerHTML = ''; return; }
-    const targetId = stockTargetId();
-    const target = centers.find((x) => String(x.id) === String(targetId)) || c;
-    const isExact = selectedStockMode === 'exact' && String(targetId) !== String(selectedCentreId);
-    const totals = isExact ? stockRowsForExact(targetId) : stockRowsFor(selectedCentreId);
-    const byCentre = isExact ? [] : descendantIds(selectedCentreId).map((id) => {
-      const row = centers.find((x) => String(x.id) === String(id));
-      const items = stockRowsForExact(id);
-      return { name: row ? row.name : id, items };
-    }).filter((x) => x.items.length);
-    const title = isExact ? `${c.name} / ${target.name} - Stock Overview` : `${c.name} - Stock Overview`;
-    const subTitle = isExact ? `Stock for selected sub centre / point` : `Combined stock (centre + sub centres / points)`;
-    host.innerHTML = `
-      <div class="card" style="margin-bottom:18px">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px">
-          <h3>${esc(title)}</h3>
-          <button class="btn sm" id="dashClearStock">Close stock view</button>
+  function openStockEntryDetail(e, opts) {
+    const c = centers.find((x) => String(x.id) === String(e.centreId));
+    const sci = String((e.sciData && e.sciData.formType) || (e.sciFormId ? 'SCI' : '-'));
+    const pdf = e.sciPdfPath ? `<a class="file-link" href="${storageFileUrl(e.sciPdfPath)}" target="_blank" rel="noopener">${esc(e.sciPdfName || 'View PDF')}</a>` : '-';
+    const canDecide = isAdmin() && String(e.status || 'approved') === 'pending';
+    const canRemove = isSuperAdmin() && String(e.status || 'approved') === 'approved' && opts && opts.kind === 'recent';
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `
+      <div class="modal" style="width:min(680px,94vw);max-width:none">
+        <div class="modal-head"><div><h3>Stock Entry Detail</h3><p class="hint">${esc((c && c.name) || e.centreName || '')}</p></div><button class="btn sm" id="sedClose">Close</button></div>
+        <div class="modal-body">
+          <div class="modal-grid" style="margin-top:4px">
+            <div class="field"><label>Date</label><div>${esc(entryDate(e) || '-')}</div></div>
+            <div class="field"><label>Centre</label><div>${esc((c && c.name) || e.centreName || e.centreId || '-')}</div></div>
+            <div class="field"><label>Item</label><div>${esc(e.item || '-')}</div></div>
+            <div class="field"><label>Unit</label><div>${esc(e.unit || '-')}</div></div>
+            <div class="field"><label>Qty A (Stock Register)</label><div>${Number(e.qtyA) || 0}</div></div>
+            <div class="field"><label>Qty B (Physical)</label><div>${Number(e.qtyB) || 0}</div></div>
+            <div class="field"><label>SCI Form</label><div>${esc(sci)}</div></div>
+            <div class="field"><label>Source</label><div>${esc(e.source || 'Manual')}</div></div>
+            <div class="field"><label>Status</label><div>${esc(e.status || 'approved')}</div></div>
+            <div class="field"><label>Submitted By</label><div>${esc(e.submittedByName || '-')}</div></div>
+            <div class="field full"><label>PDF</label><div>${pdf}</div></div>
+          </div>
+          <div class="m-actions">
+            <button class="btn" id="sedClose2">Close</button>
+            ${canDecide ? '<button class="btn primary" id="sedApprove">Approve</button><button class="btn red" id="sedReject">Reject</button>' : ''}
+            ${canRemove ? '<button class="btn red" id="sedRemove">Remove</button>' : ''}
+          </div>
         </div>
-        <div class="modal-sec-title">${esc(subTitle)}</div>
-        <div class="table-wrap" style="${isExact ? '' : 'margin-bottom:16px'}">
-          <table class="dt"><thead><tr><th>Item</th><th class="num">Qty</th><th>Unit</th></tr></thead>
-          <tbody>${totals.length ? totals.map((r) => `<tr><td>${esc(r.item)}</td><td class="num">${r.qty}</td><td>${esc(r.unit || '-')}</td></tr>`).join('') : '<tr><td colspan="3" class="empty">No stock found</td></tr>'}</tbody></table>
-        </div>
-        ${isExact ? '' : `
-        <div class="modal-sec-title">Centre-wise stock</div>
-        <div class="table-wrap">
-          <table class="dt"><thead><tr><th>Centre</th><th>Item</th><th class="num">Qty</th><th>Unit</th></tr></thead>
-          <tbody>${byCentre.length ? byCentre.map((x) => x.items.map((r) => `<tr><td>${esc(x.name)}</td><td>${esc(r.item)}</td><td class="num">${r.qty}</td><td>${esc(r.unit || '-')}</td></tr>`).join('')).join('') : '<tr><td colspan="4" class="empty">No stock found</td></tr>'}</tbody></table>
-        </div>`}
       </div>`;
-    host.querySelector('#dashClearStock').addEventListener('click', () => { selectedCentreId = null; selectedStockId = null; selectedStockMode = 'combined'; render(); });
+    document.body.appendChild(overlay);
+    const close = () => { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); };
+    overlay.querySelector('#sedClose').onclick = close;
+    overlay.querySelector('#sedClose2').onclick = close;
+    overlay.addEventListener('mousedown', (ev) => { if (ev.target === overlay) close(); });
+    if (canDecide) {
+      overlay.querySelector('#sedApprove').onclick = async () => { try { await decideStockEntry(e.id, 'approve'); toast('Approved - added to centre stock'); close(); await load(); } catch (err) { toast(err.message, true); } };
+      overlay.querySelector('#sedReject').onclick = async () => { try { await decideStockEntry(e.id, 'reject'); toast('Stock addition rejected'); close(); await load(); } catch (err) { toast(err.message, true); } };
+    }
+    if (canRemove) {
+      overlay.querySelector('#sedRemove').onclick = async () => { if (!confirm('Remove this recent stock entry?')) return; try { await deleteStockRegisterEntry(e.id); toast('Entry removed'); close(); await load(); } catch (err) { toast(err.message, true); } };
+    }
   }
 
   function render() {
     const title = isReadOnly() ? 'Read-only Viewer Dashboard' : isAdmin() ? 'Main ASO Admin Dashboard' : isViewer() ? 'ASO Viewer Dashboard' : ((user && user.name) || 'Dashboard');
     content.innerHTML = `
-      <div class="logo-banner">
-        <div>
-          <h2>${esc(title)}</h2>
-          <p>Centre stock overview, pending stock additions, and recent centre stock entries.</p>
-        </div>
+      <div class="logo-banner" style="margin-bottom:18px">
+        <div><h2>${esc(title)}</h2></div>
       </div>
-      <div class="card" style="margin-bottom:12px"><h3>Pending Stock Additions</h3></div>
-      <div class="table-wrap" style="margin-bottom:18px"><div id="dashPendingStock"></div></div>
-      <div class="card" style="margin-bottom:12px"><h3>Recent Stock Entries (All Centres)</h3></div>
-      <div class="table-wrap" style="margin-bottom:18px"><div id="dashStockEntries"></div></div>
-      <div id="dashStockPanel"></div>
+      <div class="card" style="margin-bottom:18px">
+        <div style="display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:10px">
+          <div><h3 style="margin:0">Pending Stock Additions</h3><div class="hint">Pending forms / stock additions awaiting action</div></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
+            <div class="field" style="min-width:180px"><label>Centre</label><select id="dashPendingCentre">${centreOptionsHtml(pendingCentre)}</select></div>
+            <div class="field"><label>From</label><input id="dashPendingFrom" type="date" value="${esc(pendingFrom)}"></div>
+            <div class="field"><label>To</label><input id="dashPendingTo" type="date" value="${esc(pendingTo)}"></div>
+          </div>
+        </div>
+        <div class="table-wrap"><div id="dashPendingStock"></div></div>
+      </div>
+      <div class="card" style="margin-bottom:18px">
+        <div style="display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:10px">
+          <div><h3 style="margin:0">Reports</h3><div class="hint">Recent stock activity</div></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
+            <div class="field" style="min-width:180px"><label>Centre</label><select id="dashReportCentre">${centreOptionsHtml(reportCentre)}</select></div>
+            <div class="field"><label>From</label><input id="dashReportFrom" type="date" value="${esc(reportFrom)}"></div>
+            <div class="field"><label>To</label><input id="dashReportTo" type="date" value="${esc(reportTo)}"></div>
+          </div>
+        </div>
+        <div class="table-wrap"><div id="dashStockEntries"></div></div>
+      </div>
     `;
-    renderStockPanel();
+    document.getElementById('dashPendingCentre').addEventListener('change', (e) => { pendingCentre = e.target.value; renderPendingStock(); });
+    document.getElementById('dashPendingFrom').addEventListener('change', (e) => { pendingFrom = e.target.value; renderPendingStock(); });
+    document.getElementById('dashPendingTo').addEventListener('change', (e) => { pendingTo = e.target.value; renderPendingStock(); });
+    document.getElementById('dashReportCentre').addEventListener('change', (e) => { reportCentre = e.target.value; renderStockEntries(); });
+    document.getElementById('dashReportFrom').addEventListener('change', (e) => { reportFrom = e.target.value; renderStockEntries(); });
+    document.getElementById('dashReportTo').addEventListener('change', (e) => { reportTo = e.target.value; renderStockEntries(); });
     renderPendingStock();
     renderStockEntries();
   }
@@ -2109,7 +2144,11 @@ function renderDashboardPage(user, routeParams) {
     const host = document.getElementById('dashPendingStock');
     if (!host) return;
     const ids = scopedIds();
-    const rows = (pendingStockEntries || []).filter((e) => ids.has(String(e.centreId)));
+    const rows = (pendingStockEntries || []).filter((e) => {
+      if (!ids.has(String(e.centreId))) return false;
+      if (pendingCentre !== 'all' && String(e.centreId) !== String(pendingCentre)) return false;
+      return inDateRange(entryDate(e), pendingFrom, pendingTo);
+    });
     if (!rows.length) { host.innerHTML = '<div class="empty">No pending stock additions</div>'; return; }
     const canDecide = isAdmin();
     host.innerHTML = `
@@ -2118,8 +2157,8 @@ function renderDashboardPage(user, routeParams) {
         <tbody>${rows.map((e) => {
           const c = centers.find((x) => String(x.id) === String(e.centreId));
           const sci = String((e.sciData && e.sciData.formType) || '-');
-          return `<tr>
-            <td>${esc(String(e.verifiedAt || e.approvalDate || '').slice(0, 10))}</td>
+          return `<tr class="clickable-row" data-pending-id="${esc(String(e.id))}" style="cursor:pointer">
+            <td>${esc(entryDate(e) || '-')}</td>
             <td>${esc(c ? c.name : e.centreName || e.centreId)}</td>
             <td>${esc(e.item || '')}</td>
             <td class="num">${Number(e.qtyA) || 0}</td>
@@ -2128,7 +2167,7 @@ function renderDashboardPage(user, routeParams) {
             <td>${esc(sci)}</td>
             <td>${stockPdfLink(e)}</td>
             <td>${esc(e.source || 'Manual')}</td>
-            <td>${badge()}</td>
+            <td><span class="badge amber">Pending</span></td>
             ${canDecide ? `<td><div class="doc-row-actions">
               <button class="btn sm" data-stock-decision="approve" data-id="${esc(e.id)}">Approve</button>
               <button class="btn red sm" data-stock-decision="reject" data-id="${esc(e.id)}">Reject</button>
@@ -2136,16 +2175,22 @@ function renderDashboardPage(user, routeParams) {
           </tr>`;
         }).join('')}</tbody>
       </table>`;
-    if (!canDecide) return;
     host.onclick = async (ev) => {
       const btn = ev.target.closest('button[data-stock-decision]');
-      if (!btn) return;
-      btn.disabled = true;
-      try {
-        await decideStockEntry(btn.dataset.id, btn.dataset.stockDecision);
-        toast(btn.dataset.stockDecision === 'approve' ? 'Approved - added to centre stock' : 'Stock addition rejected');
-        await load();
-      } catch (err) { btn.disabled = false; toast(err.message, true); }
+      if (btn) {
+        ev.stopPropagation();
+        btn.disabled = true;
+        try {
+          await decideStockEntry(btn.dataset.id, btn.dataset.stockDecision);
+          toast(btn.dataset.stockDecision === 'approve' ? 'Approved - added to centre stock' : 'Stock addition rejected');
+          await load();
+        } catch (err) { btn.disabled = false; toast(err.message, true); }
+        return;
+      }
+      const row = ev.target.closest('tr[data-pending-id]');
+      if (!row || ev.target.closest('a')) return;
+      const entry = (pendingStockEntries || []).find((x) => String(x.id) === String(row.dataset.pendingId));
+      if (entry) openStockEntryDetail(entry, { kind: 'pending' });
     };
   }
 
@@ -2153,7 +2198,12 @@ function renderDashboardPage(user, routeParams) {
     const host = document.getElementById('dashStockEntries');
     if (!host) return;
     const ids = scopedIds();
-    const rows = (stockEntries || []).filter((e) => ids.has(String(e.centreId)) && String(e.status || 'approved') === 'approved').slice(0, 20);
+    const rows = (stockEntries || [])
+      .filter((e) => ids.has(String(e.centreId)) && String(e.status || 'approved') === 'approved')
+      .filter((e) => reportCentre === 'all' || String(e.centreId) === String(reportCentre))
+      .filter((e) => inDateRange(entryDate(e), reportFrom, reportTo))
+      .sort((a, b) => entryDate(b).localeCompare(entryDate(a)) || Number(b.id || 0) - Number(a.id || 0))
+      .slice(0, 50);
     const canRemove = isSuperAdmin();
     if (!rows.length) { host.innerHTML = '<div class="empty">No stock entries found</div>'; return; }
     host.innerHTML = `
@@ -2162,20 +2212,26 @@ function renderDashboardPage(user, routeParams) {
         <tbody>${rows.map((e) => {
           const c = centers.find((x) => String(x.id) === String(e.centreId));
           const sci = String((e.sciData && e.sciData.formType) || (e.sciFormId ? 'SCI' : '-'));
-          return `<tr><td>${esc(String(e.verifiedAt || '').slice(0, 10))}</td><td>${esc(c ? c.name : e.centreName || e.centreId)}</td><td>${esc(e.item || '')}</td><td class="num">${Number(e.qtyA) || 0}</td><td class="num">${Number(e.qtyB) || 0}</td><td>${esc(e.unit || '-')}</td><td>${esc(sci)}</td><td>${stockPdfLink(e)}</td><td>${esc(e.source || 'Manual')}</td>${canRemove ? `<td><button class="btn red sm" data-recent-del="${esc(e.id)}" title="Remove this entry">Remove</button></td>` : ''}</tr>`;
+          return `<tr class="clickable-row" data-recent-id="${esc(String(e.id))}" style="cursor:pointer"><td>${esc(entryDate(e) || '-')}</td><td>${esc(c ? c.name : e.centreName || e.centreId)}</td><td>${esc(e.item || '')}</td><td class="num">${Number(e.qtyA) || 0}</td><td class="num">${Number(e.qtyB) || 0}</td><td>${esc(e.unit || '-')}</td><td>${esc(sci)}</td><td>${stockPdfLink(e)}</td><td>${esc(e.source || 'Manual')}</td>${canRemove ? `<td><button class="btn red sm" data-recent-del="${esc(e.id)}" title="Remove this entry">Remove</button></td>` : ''}</tr>`;
         }).join('')}</tbody>
       </table>`;
-    if (!canRemove) return;
     host.onclick = async (ev) => {
-      const btn = ev.target.closest('button[data-recent-del]');
-      if (!btn) return;
-      if (!confirm('Remove this recent stock entry?')) return;
-      btn.disabled = true;
-      try {
-        await deleteStockRegisterEntry(btn.dataset.recentDel);
-        toast('Entry removed');
-        await load();
-      } catch (err) { btn.disabled = false; toast(err.message, true); }
+      const delBtn = ev.target.closest('button[data-recent-del]');
+      if (delBtn) {
+        ev.stopPropagation();
+        if (!confirm('Remove this recent stock entry?')) return;
+        delBtn.disabled = true;
+        try {
+          await deleteStockRegisterEntry(delBtn.dataset.recentDel);
+          toast('Entry removed');
+          await load();
+        } catch (err) { delBtn.disabled = false; toast(err.message, true); }
+        return;
+      }
+      const row = ev.target.closest('tr[data-recent-id]');
+      if (!row || ev.target.closest('a')) return;
+      const entry = (stockEntries || []).find((x) => String(x.id) === String(row.dataset.recentId));
+      if (entry) openStockEntryDetail(entry, { kind: 'recent' });
     };
   }
 
@@ -3408,7 +3464,7 @@ function renderMastersPage(user, focus) {
          : '<span style="color:var(--muted)">-</span>';
        return `<tr>
          <td><span class="item-name">${esc(c.name)}</span></td>
-         <td><span class="ma-status ${(c.type || 'CENTRE') === 'CENTRE' ? 'on' : 'sub'}">${esc(c.type || 'CENTRE')}</span></td>
+         <td><span class="ma-status ${['CENTRE', 'AREA HEAD OFFICE'].includes(c.type || 'CENTRE') ? 'on' : 'sub'}">${esc(c.type || 'CENTRE')}</span></td>
          <td>${par ? esc(par) : '<span style="color:var(--muted)">-</span>'}</td>
           <td class="col-sticky"><div class="doc-row-actions">${actions}</div></td>
        </tr>`;
@@ -3430,10 +3486,10 @@ function renderMastersPage(user, focus) {
     const typeVal = isEdit ? (existing.type || 'CENTRE') : 'CENTRE';
     const typeOptions = centreLogin
       ? `<option value="SUB CENTRE"${typeVal === 'SUB CENTRE' ? ' selected' : ''}>SUB CENTRE</option><option value="POINT"${typeVal === 'POINT' ? ' selected' : ''}>POINT</option>`
-      : `<option value="CENTRE"${typeVal === 'CENTRE' ? ' selected' : ''}>CENTRE</option><option value="SUB CENTRE"${typeVal === 'SUB CENTRE' ? ' selected' : ''}>SUB CENTRE</option><option value="POINT"${typeVal === 'POINT' ? ' selected' : ''}>POINT</option>`;
+      : `<option value="CENTRE"${typeVal === 'CENTRE' ? ' selected' : ''}>CENTRE</option><option value="AREA HEAD OFFICE"${typeVal === 'AREA HEAD OFFICE' ? ' selected' : ''}>AREA HEAD OFFICE</option><option value="SUB CENTRE"${typeVal === 'SUB CENTRE' ? ' selected' : ''}>SUB CENTRE</option><option value="POINT"${typeVal === 'POINT' ? ' selected' : ''}>POINT</option>`;
     const parentRows = visibleCentres(centreLogin
       ? centreRows.filter((c) => !isEdit || String(c.id) !== String(existing.id))
-      : centreRows.filter((c) => (c.type || 'CENTRE') === 'CENTRE' && (!isEdit || String(c.id) !== String(existing.id))));
+      : centreRows.filter((c) => ['CENTRE', 'AREA HEAD OFFICE'].includes(c.type || 'CENTRE') && (!isEdit || String(c.id) !== String(existing.id))));
     overlay.innerHTML = `
       <div class="modal" style="width:min(460px,94vw);max-width:none">
         <div class="modal-head">
@@ -3463,9 +3519,9 @@ function renderMastersPage(user, focus) {
     const escClose = (e) => { if (e.key === 'Escape') close(); };
     document.addEventListener('keydown', escClose, true);
     const syncParent = () => {
-      const isCentre = n('cmType').value === 'CENTRE';
-      n('cmParentField').style.display = isCentre ? 'none' : '';
-      if (isCentre) n('cmParent').value = '';
+      const isRoot = ['CENTRE', 'AREA HEAD OFFICE'].includes(n('cmType').value);
+      n('cmParentField').style.display = isRoot ? 'none' : '';
+      if (isRoot) n('cmParent').value = '';
     };
     n('cmType').addEventListener('change', syncParent);
     syncParent();
@@ -3477,9 +3533,10 @@ function renderMastersPage(user, focus) {
       const name = n('cmName').value.trim();
       if (!name) return toast('Centre name is required', true);
       const type = n('cmType').value;
-       const parentId = type === 'CENTRE' ? null : (n('cmParent').value || null);
-       if (type !== 'CENTRE' && !parentId) return toast('Choose a parent centre', true);
-       if (centreLogin && (type === 'CENTRE' || !centreRows.some((c) => String(c.id) === String(parentId)))) return toast('Centre logins can manage only sub centres and points in their own hierarchy', true);
+       const isRoot = ['CENTRE', 'AREA HEAD OFFICE'].includes(type);
+       const parentId = isRoot ? null : (n('cmParent').value || null);
+       if (!isRoot && !parentId) return toast('Choose a parent centre', true);
+       if (centreLogin && (isRoot || !centreRows.some((c) => String(c.id) === String(parentId)))) return toast('Centre logins can manage only sub centres and points in their own hierarchy', true);
       const clash = centreRows.find((c) => String(c.id) !== String(isEdit ? existing.id : '') && (c.name || '').trim().toLowerCase() === name.toLowerCase() && (c.type || 'CENTRE') === type);
       if (clash) return toast('A ' + type.toLowerCase() + ' named "' + clash.name + '" already exists', true);
       const btn = n('cmSave');
