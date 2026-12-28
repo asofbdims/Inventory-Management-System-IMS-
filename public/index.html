@@ -881,8 +881,8 @@ async function fetchPendingStockEntries() {
   return data || [];
 }
 
-async function decideStockEntry(id, decision) {
-  const { error } = await sb.rpc('decide_stock_entry', { p_id: Number(id), p_decision: decision });
+async function decideStockEntry(id, decision, remarks = '') {
+  const { error } = await sb.rpc('decide_stock_entry', { p_id: Number(id), p_decision: decision, p_remarks: remarks });
   if (error) throw new Error(error.message);
 }
 
@@ -2018,6 +2018,33 @@ function renderDashboardPage(user, routeParams) {
     return '<option value="all">All centres</option>' + rows.map((c) => `<option value="${esc(String(c.id))}"${String(selected) === String(c.id) ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
   }
 
+  function promptRejectionRemarks() {
+    return new Promise((resolve) => {
+      const overlay = document.createElement('div');
+      overlay.className = 'modal-overlay';
+      overlay.innerHTML = `
+        <div class="modal" style="width:min(460px,94vw);max-width:none">
+          <div class="modal-head"><div><h3>Reject Stock Addition</h3><p class="hint">Enter the reason for rejection (required)</p></div><button class="btn sm" id="rrCancel">Cancel</button></div>
+          <div class="modal-body">
+            <div class="field"><label>Rejection Remarks *</label><textarea id="rrText" maxlength="400" rows="3" placeholder="Why is this stock addition being rejected?"></textarea></div>
+            <div class="m-actions"><button class="btn" id="rrCancel2">Cancel</button><button class="btn red" id="rrConfirm">Reject</button></div>
+          </div>
+        </div>`;
+      document.body.appendChild(overlay);
+      const close = (val) => { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); resolve(val); };
+      overlay.querySelector('#rrCancel').onclick = () => close(null);
+      overlay.querySelector('#rrCancel2').onclick = () => close(null);
+      overlay.addEventListener('mousedown', (ev) => { if (ev.target === overlay) close(null); });
+      const ta = overlay.querySelector('#rrText');
+      ta.focus();
+      overlay.querySelector('#rrConfirm').onclick = () => {
+        const val = String(ta.value || '').trim();
+        if (!val) return toast('Rejection remarks are required', true);
+        close(val);
+      };
+    });
+  }
+
   function openStockEntryDetail(e, opts) {
     const c = centers.find((x) => String(x.id) === String(e.centreId));
     const sci = String((e.sciData && e.sciData.formType) || (e.sciFormId ? 'SCI' : '-'));
@@ -2041,6 +2068,8 @@ function renderDashboardPage(user, routeParams) {
             <div class="field"><label>Source</label><div>${esc(e.source || 'Manual')}</div></div>
             <div class="field"><label>Status</label><div>${esc(e.status || 'approved')}</div></div>
             <div class="field"><label>Submitted By</label><div>${esc(e.submittedByName || '-')}</div></div>
+            <div class="field"><label>Decided By</label><div>${esc(e.decidedByName || '-')}</div></div>
+            <div class="field full"><label>Rejection Remarks</label><div>${esc(e.rejectionRemarks || '-')}</div></div>
             <div class="field full"><label>PDF</label><div>${pdf}</div></div>
           </div>
           <div class="m-actions">
@@ -2057,7 +2086,7 @@ function renderDashboardPage(user, routeParams) {
     overlay.addEventListener('mousedown', (ev) => { if (ev.target === overlay) close(); });
     if (canDecide) {
       overlay.querySelector('#sedApprove').onclick = async () => { try { await decideStockEntry(e.id, 'approve'); toast('Approved - added to centre stock'); close(); await load(); } catch (err) { toast(err.message, true); } };
-      overlay.querySelector('#sedReject').onclick = async () => { try { await decideStockEntry(e.id, 'reject'); toast('Stock addition rejected'); close(); await load(); } catch (err) { toast(err.message, true); } };
+      overlay.querySelector('#sedReject').onclick = async () => { const reason = await promptRejectionRemarks(); if (!reason) return; try { await decideStockEntry(e.id, 'reject', reason); toast('Stock addition rejected'); close(); await load(); } catch (err) { toast(err.message, true); } };
     }
     if (canRemove) {
       overlay.querySelector('#sedRemove').onclick = async () => { if (!confirm('Remove this recent stock entry?')) return; try { await deleteStockRegisterEntry(e.id); toast('Entry removed'); close(); await load(); } catch (err) { toast(err.message, true); } };
@@ -2296,9 +2325,11 @@ function renderDashboardPage(user, routeParams) {
     const canDecide = isAdmin() && view === 'pending';
     const canRemove = isSuperAdmin() && view === 'approved';
     const showAction = canDecide || canRemove;
+    const showDecided = view === 'approved' || view === 'rejected';
+    const showRemarks = view === 'rejected';
     host.innerHTML = `
       <table class="dt">
-        <thead><tr><th>Date</th><th>Centre</th><th>Item</th><th class="num">Qty A (Stock Register)</th><th class="num">Qty B (Physical)</th><th>Unit</th><th>SCI Form</th><th>PDF</th><th>Source</th><th>Status</th>${showAction ? '<th>Action</th>' : ''}</tr></thead>
+        <thead><tr><th>Date</th><th>Centre</th><th>Item</th><th class="num">Qty A (Stock Register)</th><th class="num">Qty B (Physical)</th><th>Unit</th><th>SCI Form</th><th>PDF</th><th>Source</th><th>Status</th>${showDecided ? '<th>Decided By</th>' : ''}${showRemarks ? '<th>Rejection Remarks</th>' : ''}${showAction ? '<th>Action</th>' : ''}</tr></thead>
         <tbody>${rows.map((e) => {
           const c = centers.find((x) => String(x.id) === String(e.centreId));
           const sci = String((e.sciData && e.sciData.formType) || (e.sciFormId ? 'SCI' : '-'));
@@ -2313,6 +2344,8 @@ function renderDashboardPage(user, routeParams) {
             <td>${stockPdfLink(e)}</td>
             <td>${esc(e.source || 'Manual')}</td>
             <td>${statusBadgeHtml(view)}</td>
+            ${showDecided ? `<td>${esc(e.decidedByName || '-')}</td>` : ''}
+            ${showRemarks ? `<td>${esc(e.rejectionRemarks || '-')}</td>` : ''}
             ${showAction ? `<td><div class="doc-row-actions">
               ${canDecide ? `<button class="btn sm" data-stock-decision="approve" data-id="${esc(e.id)}">Approve</button><button class="btn red sm" data-stock-decision="reject" data-id="${esc(e.id)}">Reject</button>` : ''}
               ${canRemove ? `<button class="btn red sm" data-recent-del="${esc(e.id)}" title="Remove this entry">Remove</button>` : ''}
@@ -2324,10 +2357,13 @@ function renderDashboardPage(user, routeParams) {
       const decisionBtn = ev.target.closest('button[data-stock-decision]');
       if (decisionBtn) {
         ev.stopPropagation();
+        const decision = decisionBtn.dataset.stockDecision;
+        const reason = decision === 'reject' ? await promptRejectionRemarks() : '';
+        if (decision === 'reject' && !reason) return;
         decisionBtn.disabled = true;
         try {
-          await decideStockEntry(decisionBtn.dataset.id, decisionBtn.dataset.stockDecision);
-          toast(decisionBtn.dataset.stockDecision === 'approve' ? 'Approved - added to centre stock' : 'Stock addition rejected');
+          await decideStockEntry(decisionBtn.dataset.id, decision, reason);
+          toast(decision === 'approve' ? 'Approved - added to centre stock' : 'Stock addition rejected');
           await load();
         } catch (err) { decisionBtn.disabled = false; toast(err.message, true); }
         return;
