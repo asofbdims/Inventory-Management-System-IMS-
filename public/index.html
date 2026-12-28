@@ -2023,10 +2023,10 @@ function renderDashboardPage(user, routeParams) {
       const overlay = document.createElement('div');
       overlay.className = 'modal-overlay';
       overlay.innerHTML = `
-        <div class="modal" style="width:min(460px,94vw);max-width:none">
+        <div class="modal" style="width:min(540px,94vw);max-width:none">
           <div class="modal-head"><div><h3>Reject Stock Addition</h3><p class="hint">Enter the reason for rejection (required)</p></div><button class="btn sm" id="rrCancel">Cancel</button></div>
           <div class="modal-body">
-            <div class="field"><label>Rejection Remarks *</label><textarea id="rrText" maxlength="400" rows="3" placeholder="Why is this stock addition being rejected?"></textarea></div>
+            <div class="field"><label>Rejection Remarks *</label><textarea id="rrText" maxlength="400" rows="5" style="padding:10px 12px;border:1px solid var(--input-border);border-radius:8px;outline:none;background:#fff;width:100%;box-sizing:border-box;min-height:130px;font-size:14px;line-height:1.5;resize:vertical;font-family:inherit" placeholder="Why is this stock addition being rejected?"></textarea></div>
             <div class="m-actions"><button class="btn" id="rrCancel2">Cancel</button><button class="btn red" id="rrConfirm">Reject</button></div>
           </div>
         </div>`;
@@ -2036,6 +2036,8 @@ function renderDashboardPage(user, routeParams) {
       overlay.querySelector('#rrCancel2').onclick = () => close(null);
       overlay.addEventListener('mousedown', (ev) => { if (ev.target === overlay) close(null); });
       const ta = overlay.querySelector('#rrText');
+      ta.addEventListener('focus', () => { ta.style.borderColor = 'var(--primary)'; ta.style.boxShadow = '0 0 0 2px rgba(31,93,80,.12)'; });
+      ta.addEventListener('blur', () => { ta.style.borderColor = 'var(--input-border)'; ta.style.boxShadow = 'none'; });
       ta.focus();
       overlay.querySelector('#rrConfirm').onclick = () => {
         const val = String(ta.value || '').trim();
