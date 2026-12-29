@@ -2960,7 +2960,7 @@ function renderStockPage(user, routeParams) {
 
 
   async function load() {
-    const [centers, stockData, entries, itemCatalog] = await Promise.all([fetchCenters(), fetchStock(), fetchStockRegister(), fetchItems().catch(() => [])]);
+    const [centers, stockData, entries, itemCatalog] = await Promise.all([fetchCenters(), fetchStock(), fetchStockRegister(), fetchItemsFull().catch(() => [])]);
     state.centers = centers;
     state.items = stockData.items;
     state.stock = stockData.stock;
