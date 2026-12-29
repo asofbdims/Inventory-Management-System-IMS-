@@ -725,7 +725,7 @@ function esc(s) {
   }[c]));
 }
 
-const UNIT_OPTIONS = ['mtr', 'nos', 'SET', 'Roll', 'KG', 'SQM', 'SQF', 'ft', 'inch', 'TL', 'ton', 'ALL'];
+const UNIT_OPTIONS = ['Nos.', 'Pieces', 'Metres', 'Sets', 'Roll', 'KG', 'SQM', 'SQF', 'ft', 'inch', 'TL', 'ton', 'ALL'];
 function unitSelectHtml(value, id, attrs) {
   const current = String(value == null ? '' : value).trim();
   const known = UNIT_OPTIONS.some((u) => u.toLowerCase() === current.toLowerCase());
@@ -2018,16 +2018,21 @@ function renderDashboardPage(user, routeParams) {
     return '<option value="all">All centres</option>' + rows.map((c) => `<option value="${esc(String(c.id))}"${String(selected) === String(c.id) ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
   }
 
-  function promptRejectionRemarks() {
+  function promptDecisionRemarks(kind, required) {
+    const approve = kind === 'approve';
+    const title = approve ? 'Approve Stock Addition' : 'Reject Stock Addition';
+    const label = approve ? (required ? 'Approval Remarks *' : 'Approval Remarks (optional)') : 'Rejection Remarks *';
+    const hint = approve ? 'You may add remarks for this approval' : 'Enter the reason for rejection (required)';
+    const placeholder = approve ? 'Any remarks for this approval' : 'Why is this stock addition being rejected?';
     return new Promise((resolve) => {
       const overlay = document.createElement('div');
       overlay.className = 'modal-overlay';
       overlay.innerHTML = `
         <div class="modal" style="width:min(540px,94vw);max-width:none">
-          <div class="modal-head"><div><h3>Reject Stock Addition</h3><p class="hint">Enter the reason for rejection (required)</p></div><button class="btn sm" id="rrCancel">Cancel</button></div>
+          <div class="modal-head"><div><h3>${title}</h3><p class="hint">${hint}</p></div><button class="btn sm" id="rrCancel">Cancel</button></div>
           <div class="modal-body">
-            <div class="field"><label>Rejection Remarks *</label><textarea id="rrText" maxlength="400" rows="5" style="padding:10px 12px;border:1px solid var(--input-border);border-radius:8px;outline:none;background:#fff;width:100%;box-sizing:border-box;min-height:130px;font-size:14px;line-height:1.5;resize:vertical;font-family:inherit" placeholder="Why is this stock addition being rejected?"></textarea></div>
-            <div class="m-actions"><button class="btn" id="rrCancel2">Cancel</button><button class="btn red" id="rrConfirm">Reject</button></div>
+            <div class="field"><label>${label}</label><textarea id="rrText" maxlength="400" rows="5" style="padding:10px 12px;border:1px solid var(--input-border);border-radius:8px;outline:none;background:#fff;width:100%;box-sizing:border-box;min-height:130px;font-size:14px;line-height:1.5;resize:vertical;font-family:inherit" placeholder="${placeholder}"></textarea></div>
+            <div class="m-actions"><button class="btn" id="rrCancel2">Cancel</button><button class="btn ${approve ? 'primary' : 'red'}" id="rrConfirm">${approve ? 'Approve' : 'Reject'}</button></div>
           </div>
         </div>`;
       document.body.appendChild(overlay);
@@ -2041,10 +2046,27 @@ function renderDashboardPage(user, routeParams) {
       ta.focus();
       overlay.querySelector('#rrConfirm').onclick = () => {
         const val = String(ta.value || '').trim();
-        if (!val) return toast('Rejection remarks are required', true);
+        if (required && !val) return toast(`${approve ? 'Approval' : 'Rejection'} remarks are required`, true);
         close(val);
       };
     });
+  }
+
+  function applyDecisionLocal(id, decision, remarks) {
+    const status = decision === 'approve' ? 'approved' : 'rejected';
+    const decidedByName = (getUser() && getUser().name) || '';
+    [stockEntries, pendingStockEntries].forEach((arr) => {
+      (arr || []).forEach((e) => {
+        if (String(e.id) !== String(id)) return;
+        e.status = status;
+        e.decidedByName = decidedByName;
+        e.approvalRemarks = status === 'approved' ? String(remarks || '') : '';
+        e.rejectionRemarks = status === 'rejected' ? String(remarks || '') : '';
+      });
+    });
+    if (dashView === 'reports') renderStockEntries();
+    else if (dashView) renderStatusStock(dashView);
+    load().catch((err) => toast(err.message, true));
   }
 
   function openStockEntryDetail(e, opts) {
@@ -2071,6 +2093,7 @@ function renderDashboardPage(user, routeParams) {
             <div class="field"><label>Status</label><div>${esc(e.status || 'approved')}</div></div>
             <div class="field"><label>Submitted By</label><div>${esc(e.submittedByName || '-')}</div></div>
             <div class="field"><label>Decided By</label><div>${esc(e.decidedByName || '-')}</div></div>
+            <div class="field full"><label>Approval Remarks</label><div>${esc(e.approvalRemarks || '-')}</div></div>
             <div class="field full"><label>Rejection Remarks</label><div>${esc(e.rejectionRemarks || '-')}</div></div>
             <div class="field full"><label>PDF</label><div>${pdf}</div></div>
           </div>
@@ -2087,8 +2110,26 @@ function renderDashboardPage(user, routeParams) {
     overlay.querySelector('#sedClose2').onclick = close;
     overlay.addEventListener('mousedown', (ev) => { if (ev.target === overlay) close(); });
     if (canDecide) {
-      overlay.querySelector('#sedApprove').onclick = async () => { try { await decideStockEntry(e.id, 'approve'); toast('Approved - added to centre stock'); close(); await load(); } catch (err) { toast(err.message, true); } };
-      overlay.querySelector('#sedReject').onclick = async () => { const reason = await promptRejectionRemarks(); if (!reason) return; try { await decideStockEntry(e.id, 'reject', reason); toast('Stock addition rejected'); close(); await load(); } catch (err) { toast(err.message, true); } };
+      overlay.querySelector('#sedApprove').onclick = async () => {
+        const reason = await promptDecisionRemarks('approve', false);
+        if (reason === null) return;
+        try {
+          await decideStockEntry(e.id, 'approve', reason);
+          toast('Approved - added to centre stock');
+          close();
+          applyDecisionLocal(e.id, 'approve', reason);
+        } catch (err) { toast(err.message, true); }
+      };
+      overlay.querySelector('#sedReject').onclick = async () => {
+        const reason = await promptDecisionRemarks('reject', true);
+        if (reason === null) return;
+        try {
+          await decideStockEntry(e.id, 'reject', reason);
+          toast('Stock addition rejected');
+          close();
+          applyDecisionLocal(e.id, 'reject', reason);
+        } catch (err) { toast(err.message, true); }
+      };
     }
     if (canRemove) {
       overlay.querySelector('#sedRemove').onclick = async () => { if (!confirm('Remove this recent stock entry?')) return; try { await deleteStockRegisterEntry(e.id); toast('Entry removed'); close(); await load(); } catch (err) { toast(err.message, true); } };
@@ -2328,10 +2369,11 @@ function renderDashboardPage(user, routeParams) {
     const canRemove = isSuperAdmin() && view === 'approved';
     const showAction = canDecide || canRemove;
     const showDecided = view === 'approved' || view === 'rejected';
-    const showRemarks = view === 'rejected';
+    const showApprovalRemarks = view === 'approved';
+    const showRejectionRemarks = view === 'rejected';
     host.innerHTML = `
       <table class="dt">
-        <thead><tr><th>Date</th><th>Centre</th><th>Item</th><th class="num">Qty A (Stock Register)</th><th class="num">Qty B (Physical)</th><th>Unit</th><th>SCI Form</th><th>PDF</th><th>Source</th><th>Status</th>${showDecided ? '<th>Decided By</th>' : ''}${showRemarks ? '<th>Rejection Remarks</th>' : ''}${showAction ? '<th>Action</th>' : ''}</tr></thead>
+        <thead><tr><th>Date</th><th>Centre</th><th>Item</th><th class="num">Qty A (Stock Register)</th><th class="num">Qty B (Physical)</th><th>Unit</th><th>SCI Form</th><th>PDF</th><th>Source</th><th>Status</th>${showDecided ? '<th>Decided By</th>' : ''}${showApprovalRemarks ? '<th>Approval Remarks</th>' : ''}${showRejectionRemarks ? '<th>Rejection Remarks</th>' : ''}${showAction ? '<th>Action</th>' : ''}</tr></thead>
         <tbody>${rows.map((e) => {
           const c = centers.find((x) => String(x.id) === String(e.centreId));
           const sci = String((e.sciData && e.sciData.formType) || (e.sciFormId ? 'SCI' : '-'));
@@ -2347,7 +2389,8 @@ function renderDashboardPage(user, routeParams) {
             <td>${esc(e.source || 'Manual')}</td>
             <td>${statusBadgeHtml(view)}</td>
             ${showDecided ? `<td>${esc(e.decidedByName || '-')}</td>` : ''}
-            ${showRemarks ? `<td>${esc(e.rejectionRemarks || '-')}</td>` : ''}
+            ${showApprovalRemarks ? `<td>${esc(e.approvalRemarks || '-')}</td>` : ''}
+            ${showRejectionRemarks ? `<td>${esc(e.rejectionRemarks || '-')}</td>` : ''}
             ${showAction ? `<td><div class="doc-row-actions">
               ${canDecide ? `<button class="btn sm" data-stock-decision="approve" data-id="${esc(e.id)}">Approve</button><button class="btn red sm" data-stock-decision="reject" data-id="${esc(e.id)}">Reject</button>` : ''}
               ${canRemove ? `<button class="btn red sm" data-recent-del="${esc(e.id)}" title="Remove this entry">Remove</button>` : ''}
@@ -2360,13 +2403,13 @@ function renderDashboardPage(user, routeParams) {
       if (decisionBtn) {
         ev.stopPropagation();
         const decision = decisionBtn.dataset.stockDecision;
-        const reason = decision === 'reject' ? await promptRejectionRemarks() : '';
-        if (decision === 'reject' && !reason) return;
+        const reason = await promptDecisionRemarks(decision, decision === 'reject');
+        if (reason === null) return;
         decisionBtn.disabled = true;
         try {
           await decideStockEntry(decisionBtn.dataset.id, decision, reason);
           toast(decision === 'approve' ? 'Approved - added to centre stock' : 'Stock addition rejected');
-          await load();
+          applyDecisionLocal(decisionBtn.dataset.id, decision, reason);
         } catch (err) { decisionBtn.disabled = false; toast(err.message, true); }
         return;
       }
@@ -2765,7 +2808,7 @@ function renderSCIFormsLogPage(user) {
 function renderStockPage(user, routeParams) {
   document.body.classList.remove('login-page');
   const content = document.getElementById('content');
-  const state = { centers: [], items: [], stock: {}, units: {}, entries: [] };
+  const state = { centers: [], items: [], stock: {}, units: {}, itemUnits: {}, entries: [] };
   let anchorId = null;
   let selectedCenter = null;
   let diffFilter = null; // show all by default (difference filter can be applied by user)
@@ -2917,11 +2960,13 @@ function renderStockPage(user, routeParams) {
 
 
   async function load() {
-    const [centers, stockData, entries] = await Promise.all([fetchCenters(), fetchStock(), fetchStockRegister()]);
+    const [centers, stockData, entries, itemCatalog] = await Promise.all([fetchCenters(), fetchStock(), fetchStockRegister(), fetchItems().catch(() => [])]);
     state.centers = centers;
     state.items = stockData.items;
     state.stock = stockData.stock;
     state.units = stockData.unit;
+    state.itemUnits = {};
+    (itemCatalog || []).forEach((it) => { if (it && it.name) state.itemUnits[it.name] = it.unit || ''; });
     state.entries = (entries || []).filter((e) => String(e.status || 'approved') !== 'pending' && String(e.status || 'approved') !== 'rejected');
     if (!didSetDefaultCentre) {
       const me = getUser() || {};
@@ -3296,8 +3341,8 @@ function renderStockPage(user, routeParams) {
               <select id="rm_item">${state.items.map((it) => `<option value="${esc(it)}"${entry && entry.item === it ? ' selected' : ''}>${esc(it)}</option>`).join('') || '<option value="">(no items yet)</option>'}</select>
             </div>
             <div class="field"><label>SCI Form No. <span style="color:var(--red)">*</span></label><select id="rm_sciFormType" required><option value=""${sciFormType ? '' : ' selected'}>Select SCI form</option><option value="SCI15"${sciFormType === 'SCI15' ? ' selected' : ''}>SCI15</option><option value="SCI43"${sciFormType === 'SCI43' ? ' selected' : ''}>SCI43</option><option value="SCI34"${sciFormType === 'SCI34' ? ' selected' : ''}>SCI34</option><option value="SCI76"${sciFormType === 'SCI76' ? ' selected' : ''}>SCI76</option><option value="SCI53"${sciFormType === 'SCI53' ? ' selected' : ''}>SCI53</option><option value="SCI45"${sciFormType === 'SCI45' ? ' selected' : ''}>SCI45</option></select></div>
-            <div class="field full"><label>SCI Form PDF (optional, max 5 MB)</label><input id="rm_sciPdf" type="file" accept="application/pdf,.pdf"><div class="hint" id="rm_sciPdfHint">${entry && entry.sciPdfName ? `Current: ${esc(entry.sciPdfName)}` : 'Upload scanned PDF if available.'}</div></div>
-            <div class="field"><label for="rm_unit">Unit <span style="color:var(--red)">*</span></label>${unitSelectHtml(entry ? entry.unit || unitOf(entry.centreId, entry.item) : '', 'rm_unit', 'required')}</div>
+            <div class="field full"><label>SCI Form PDF <span style="color:var(--red)">*</span> (max 5 MB)</label><input id="rm_sciPdf" type="file" accept="application/pdf,.pdf"${entry ? '' : ' required'}><div class="hint" id="rm_sciPdfHint">${entry && entry.sciPdfName ? `Current: ${esc(entry.sciPdfName)}` : 'Upload scanned copy of the SCI form.'}</div></div>
+            <div class="field"><label for="rm_unit">Unit <span style="color:var(--red)">*</span></label>${unitSelectHtml(entry ? entry.unit || unitOf(entry.centreId, entry.item) || (state.itemUnits && state.itemUnits[entry.item]) || '' : '', 'rm_unit', 'required')}</div>
             <div class="field"><label>Approval Number</label><input id="rm_appr" placeholder="e.g. ARD/2026/001" value="${esc(entry ? entry.approvalNo || '' : '')}"></div>
             <div class="field"><label>Approval Date</label><input type="date" id="rm_adate" value="${esc(entry && entry.approvalDate ? entry.approvalDate.slice(0, 10) : new Date().toISOString().slice(0, 10))}"></div>
             <div class="field"><label>Stock Register Page No.</label><input id="rm_page" placeholder="e.g. 12" value="${esc(entry ? entry.pageNo || '' : '')}"></div>
@@ -3325,7 +3370,7 @@ function renderStockPage(user, routeParams) {
       const cid = n('rm_centre').value; const it = n('rm_item').value;
       const cur = Number(state.stock[cid] ? state.stock[cid][it] || 0 : 0);
       if (!qtyAEdited) n('rm_qtyA').value = entry ? Number(entry.qtyA) : cur;
-      n('rm_unit').value = entry ? (entry.unit || unitOf(entry.centreId, entry.item)) : unitOf(cid, it);
+      n('rm_unit').value = entry ? (entry.unit || unitOf(entry.centreId, entry.item) || (state.itemUnits && state.itemUnits[entry.item]) || '') : (unitOf(cid, it) || (state.itemUnits && state.itemUnits[it]) || '');
     };
     n('rm_centre').addEventListener('change', () => { if (!entry) syncA(); });
     n('rm_item').addEventListener('change', () => { if (!entry) syncA(); });
@@ -3348,6 +3393,7 @@ function renderStockPage(user, routeParams) {
       if (!cid) return toast('Please select a centre', true);
       if (!it) return toast('Please select an item', true);
       if (!selectedSciForm) return toast('Please select SCI form', true);
+      if (!entry && !pdfFile) return toast('Please upload SCI form PDF', true);
       if (!unit) return toast('Please select unit', true);
       if (!approvalNo) return toast('Please enter approval number', true);
       if (!approvalDate) return toast('Please select approval date', true);
@@ -4018,13 +4064,13 @@ function renderMastersPage(user, focus) {
               </div>
               <div class="field"><label for="imPrice">Price (optional)</label><input id="imPrice" type="number" min="0" step="0.01" placeholder="e.g. 2500" value="${esc(itemVal(record, 'price'))}"></div>
               <div class="field"><label for="imBrand">Brand</label><input id="imBrand" type="text" maxlength="100" placeholder="e.g. Sony" value="${esc(itemVal(record, 'brand'))}"></div>
+              <div class="field"><label for="imUnit">Unit of Measurement</label>${unitSelectHtml(itemVal(record, 'unit'), 'imUnit')}</div>
             </div>
           </div>
           ${scope === 'capital/av' ? `
           <div class="modal-sec">
             <div class="modal-sec-title">AV Details</div>
             <div class="modal-grid">
-              <div class="field"><label for="imUnit">Unit</label>${unitSelectHtml(itemVal(record, 'unit'), 'imUnit')}</div>
               <div class="field"><label for="imConnectivity">Connectivity</label><input id="imConnectivity" type="text" maxlength="120" placeholder="e.g. HDMI, XLR, Bluetooth" value="${esc(itemVal(record, 'connectivity'))}"></div>
               <div class="field"><label for="imWire" style="text-transform:none"><input id="imWire" type="checkbox"${itemVal(record, 'isWireCable') ? ' checked' : ''} style="width:auto;height:auto;margin-right:6px"> Wire / Cable</label></div>
               <div class="field" id="imCableField" style="display:none"><label for="imCableLength">Cable Length</label><input id="imCableLength" type="text" maxlength="60" placeholder="e.g. 5 m" value="${esc(itemVal(record, 'cableLength'))}"></div>
@@ -4067,8 +4113,8 @@ function renderMastersPage(user, focus) {
         is_sensitive: scopeCls.is_sensitive,
         price: priceRaw
       };
+      if (field('#imUnit')) f.unit = field('#imUnit').value.trim();
       if (wireEl) {
-        f.unit = field('#imUnit').value.trim();
         f.isWireCable = wireEl.checked;
         f.cableLength = wireEl.checked ? field('#imCableLength').value.trim() : '';
         f.connectivity = field('#imConnectivity').value.trim();
@@ -4083,8 +4129,8 @@ function renderMastersPage(user, focus) {
       field('#imCategory').value = m.category || '';
       if (field('#imPrice')) field('#imPrice').value = (m.price ?? '') === '' ? '' : String(m.price);
       field('#imBrand').value = m.brand || '';
+      if (field('#imUnit')) field('#imUnit').value = m.unit || '';
       if (wireEl) {
-        field('#imUnit').value = m.unit || '';
         wireEl.checked = !!m.isWireCable;
         field('#imCableLength').value = m.cableLength || '';
         field('#imConnectivity').value = m.connectivity || '';
